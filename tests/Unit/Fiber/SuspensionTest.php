@@ -4,152 +4,189 @@ declare(strict_types=1);
 
 namespace KaririCode\EventLoop\Tests\Unit\Fiber;
 
+use KaririCode\EventLoop\Exception\LoopMisuseException;
 use KaririCode\EventLoop\Fiber\Suspension;
-use KaririCode\EventLoop\Exception\EventLoopException;
+use KaririCode\EventLoop\LoopDriver;
+use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
+#[CoversClass(Suspension::class)]
+#[CoversClass(LoopMisuseException::class)]
 final class SuspensionTest extends TestCase
 {
-    public function testResumeFromMainContext(): void
+    public function testInMainItRunsTheLoopUntilResumed(): void
     {
-        $loopRan = false;
-        $value = null;
+        $loop = new LoopDriver();
+        $suspension = $loop->createSuspension();
+        $loop->delay(0.01, static fn() => $suspension->resume('done'));
+        $loop->repeat(0.5, static fn(): null => null); // more work: resume() must stop the loop itself
 
-        $suspension = new Suspension(
-            runLoop: function () use (&$loopRan, &$suspension): void {
-                $loopRan = true;
-                // Simulate the loop resuming the suspension
-                $suspension->resume('result');
-            },
-            stopLoop: function (): void {
-                // no-op in test
-            },
-        );
-
-        $value = $suspension->suspend();
-
-        $this->assertTrue($loopRan);
-        $this->assertSame('result', $value);
+        self::assertTrue($suspension->isPending());
+        self::assertSame('done', $suspension->suspend());
+        self::assertFalse($suspension->isPending());
+        self::assertFalse($suspension->isSuspended());
+        self::assertFalse($loop->isRunning());
     }
 
-    public function testThrowFromMainContext(): void
+    public function testInMainAThrowEndsTheWaitWithTheException(): void
     {
-        $suspension = new Suspension(
-            runLoop: function () use (&$suspension): void {
-                $suspension->throw(new \RuntimeException('test error'));
-            },
-            stopLoop: fn() => null,
-        );
+        $loop = new LoopDriver();
+        $suspension = $loop->createSuspension();
+        $failure = new \RuntimeException('connection refused');
+        $loop->delay(0.0, static fn() => $suspension->throw($failure));
 
-        $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage('test error');
-        $suspension->suspend();
+        try {
+            $suspension->suspend();
+            self::fail('the exception is thrown');
+        } catch (\RuntimeException $e) {
+            self::assertSame($failure, $e);
+        }
     }
 
-    public function testResumeFromFiber(): void
+    public function testInAFiberItParksTheFiberAndTheLoopResumesIt(): void
     {
+        $loop = new LoopDriver();
         $result = null;
-        $loopStarted = false;
-
-        $suspension = new Suspension(
-            runLoop: function () use (&$loopStarted): void {
-                $loopStarted = true;
-            },
-            stopLoop: fn() => null,
-        );
-
-        $fiber = new \Fiber(function () use ($suspension, &$result): void {
+        $fiber = new \Fiber(static function () use ($loop, &$result): void {
+            $suspension = $loop->createSuspension();
+            $loop->delay(0.0, static fn() => $suspension->resume(42));
             $result = $suspension->suspend();
         });
 
         $fiber->start();
-        $this->assertTrue($fiber->isSuspended());
-        $this->assertFalse($loopStarted, 'Loop should NOT start when suspending from a Fiber');
+        self::assertTrue($fiber->isSuspended());
+        self::assertNull($result);
 
-        $suspension->resume(42);
-        $this->assertSame(42, $result);
-        $this->assertTrue($fiber->isTerminated());
+        $loop->run();
+        self::assertSame(42, $result);
+        self::assertTrue($fiber->isTerminated());
     }
 
-    public function testThrowFromFiber(): void
+    public function testInAFiberAThrowArrivesAtTheSuspendPoint(): void
     {
+        $loop = new LoopDriver();
         $caught = null;
+        $fiber = new \Fiber(static function () use ($loop, &$caught): void {
+            $suspension = $loop->createSuspension();
+            $loop->delay(0.0, static fn() => $suspension->throw(new \DomainException('rejected')));
 
-        $suspension = new Suspension(
-            runLoop: fn() => null,
-            stopLoop: fn() => null,
-        );
-
-        $fiber = new \Fiber(function () use ($suspension, &$caught): void {
             try {
                 $suspension->suspend();
-            } catch (\RuntimeException $e) {
+            } catch (\DomainException $e) {
                 $caught = $e->getMessage();
             }
         });
 
         $fiber->start();
-        $suspension->throw(new \RuntimeException('fiber error'));
+        $loop->run();
 
-        $this->assertSame('fiber error', $caught);
+        self::assertSame('rejected', $caught);
     }
 
-    public function testDoubleResumeThrows(): void
+    public function testASuspensionSettledBeforeSuspendReturnsAtOnce(): void
     {
-        $suspension = new Suspension(
-            runLoop: function () use (&$suspension): void {
-                $suspension->resume('a');
-            },
-            stopLoop: fn() => null,
-        );
+        $loop = new LoopDriver();
+        $resumed = $loop->createSuspension();
+        $thrown = $loop->createSuspension();
 
+        $resumed->resume('early');
+        $thrown->throw(new \LogicException('early failure'));
+
+        self::assertFalse($resumed->isPending());
+        self::assertSame('early', $resumed->suspend(), 'no loop run, no misuse');
+
+        $this->expectException(\LogicException::class);
+        $thrown->suspend();
+    }
+
+    public function testResumingTwiceIsMisuse(): void
+    {
+        $suspension = (new LoopDriver())->createSuspension();
+        $suspension->resume(1);
+
+        foreach ([static fn() => $suspension->resume(2), static fn() => $suspension->throw(new \RuntimeException())] as $again) {
+            try {
+                $again();
+                self::fail('settled once');
+            } catch (LoopMisuseException $e) {
+                self::assertSame(2000, $e->getCode());
+            }
+        }
+    }
+
+    public function testASuspensionServesOneWait(): void
+    {
+        $suspension = (new LoopDriver())->createSuspension();
+        $suspension->resume('once');
         $suspension->suspend();
 
-        $this->expectException(EventLoopException::class);
-        $this->expectExceptionCode(2002);
-        $this->expectExceptionMessage('already been resumed');
-        $suspension->resume('b');
-    }
-
-    public function testIsPendingAndIsSuspended(): void
-    {
-        $suspension = new Suspension(
-            runLoop: function () use (&$suspension): void {
-                $suspension->resume(null);
-            },
-            stopLoop: fn() => null,
-        );
-
-        $this->assertTrue($suspension->isPending());
-        $this->assertFalse($suspension->isSuspended());
-
+        $this->expectException(LoopMisuseException::class);
+        $this->expectExceptionCode(2001);
         $suspension->suspend();
-
-        $this->assertFalse($suspension->isPending());
     }
 
-    public function testResumeBeforeSuspend(): void
+    public function testSuspendingASuspendedOneFromAnotherFiberIsMisuse(): void
     {
-        // resume() called before suspend() — value stored, no error
-        $suspension = new Suspension(
-            runLoop: fn() => null,
-            stopLoop: fn() => null,
-        );
+        $loop = new LoopDriver();
+        $suspension = $loop->createSuspension();
+        $first = new \Fiber(static fn() => $suspension->suspend());
+        $first->start();
 
-        $suspension->resume('early');
-        $this->assertFalse($suspension->isPending());
+        $caught = null;
+        $second = new \Fiber(static function () use ($suspension, &$caught): void {
+            try {
+                $suspension->suspend();
+            } catch (LoopMisuseException $e) {
+                $caught = $e->getCode();
+            }
+        });
+        $second->start();
+
+        self::assertSame(2001, $caught);
+        self::assertTrue($suspension->isSuspended());
+        $suspension->resume(null);
+        self::assertTrue($first->isTerminated());
     }
 
-    public function testResumeWithNullDefaultValue(): void
+    public function testMainCannotSuspendFromInsideARunningLoop(): void
     {
-        $suspension = new Suspension(
-            runLoop: function () use (&$suspension): void {
-                $suspension->resume();
-            },
-            stopLoop: fn() => null,
-        );
+        $loop = new LoopDriver();
+        $caught = null;
+        $loop->defer(static function () use ($loop, &$caught): void {
+            try {
+                $loop->createSuspension()->suspend();
+            } catch (LoopMisuseException $e) {
+                $caught = $e->getCode();
+            }
+        });
 
-        $result = $suspension->suspend();
-        $this->assertNull($result);
+        $loop->run();
+
+        self::assertSame(2002, $caught);
+    }
+
+    public function testTheLoopEndingBeforeResumeIsReported(): void
+    {
+        $loop = new LoopDriver();
+        $suspension = $loop->createSuspension();
+        $loop->delay(0.0, static fn(): null => null); // runs, but nothing resumes the suspension
+
+        try {
+            $suspension->suspend();
+            self::fail('a wait that cannot end is reported');
+        } catch (LoopMisuseException $e) {
+            self::assertSame(2003, $e->getCode());
+        }
+
+        self::assertFalse($suspension->isSuspended());
+    }
+
+    public function testResumeWithoutAValueResumesWithNull(): void
+    {
+        $loop = new LoopDriver();
+        $suspension = $loop->createSuspension();
+        $loop->defer(static fn() => $suspension->resume());
+
+        self::assertNull($suspension->suspend());
     }
 }

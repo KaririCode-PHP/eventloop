@@ -7,159 +7,109 @@ namespace KaririCode\EventLoop\Tests\Unit\Callback;
 use KaririCode\EventLoop\Callback\CallbackEntry;
 use KaririCode\EventLoop\Callback\CallbackRegistry;
 use KaririCode\EventLoop\Callback\CallbackType;
-use KaririCode\EventLoop\Exception\InvalidCallbackException;
+use KaririCode\EventLoop\Exception\UnknownCallbackException;
+use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
+#[CoversClass(CallbackRegistry::class)]
+#[CoversClass(CallbackEntry::class)]
+#[CoversClass(CallbackType::class)]
+#[CoversClass(UnknownCallbackException::class)]
 final class CallbackRegistryTest extends TestCase
 {
-    private CallbackRegistry $registry;
-
-    protected function setUp(): void
+    public function testIdsNameTheTypeAndNeverRepeat(): void
     {
-        $this->registry = new CallbackRegistry();
+        $registry = new CallbackRegistry();
+        $callback = static fn(): null => null;
+
+        $delay = $registry->register(CallbackType::Delay, $callback);
+        $signal = $registry->register(CallbackType::Signal, $callback);
+
+        self::assertSame(['delay_1', 'signal_2'], [$delay->id, $signal->id]);
+        self::assertSame(CallbackType::Signal, $signal->type);
+        self::assertSame($callback, $delay->callback);
+        self::assertSame($signal, $registry->get('signal_2'));
+        self::assertCount(2, $registry);
     }
 
-    public function testRegisterReturnsEntryWithUniqueId(): void
+    public function testANewEntryIsEnabledReferencedAndKeepsTheLoopAlive(): void
     {
-        $entry1 = $this->registry->register(CallbackType::Delay, fn() => null);
-        $entry2 = $this->registry->register(CallbackType::Delay, fn() => null);
+        $registry = new CallbackRegistry();
+        self::assertFalse($registry->hasActiveWork());
 
-        $this->assertInstanceOf(CallbackEntry::class, $entry1);
-        $this->assertNotSame($entry1->id, $entry2->id);
-        $this->assertStringStartsWith('delay_', $entry1->id);
+        $entry = $registry->register(CallbackType::Repeat, static fn(): null => null);
+
+        self::assertTrue($entry->enabled);
+        self::assertTrue($entry->referenced);
+        self::assertTrue($entry->isActive());
+        self::assertTrue($registry->hasActiveWork());
     }
 
-    public function testIdPrefixMatchesType(): void
+    public function testOnlyEnabledReferencedEntriesKeepTheLoopAlive(): void
     {
-        // Enum cases cannot be array keys — use explicit [type, prefix] pairs.
-        $cases = [
-            [CallbackType::Defer, 'defer_'],
-            [CallbackType::Delay, 'delay_'],
-            [CallbackType::Repeat, 'repeat_'],
-            [CallbackType::Readable, 'readable_'],
-            [CallbackType::Writable, 'writable_'],
-            [CallbackType::Signal, 'signal_'],
-            [CallbackType::Microtask, 'microtask_'],
-        ];
+        $registry = new CallbackRegistry();
+        $a = $registry->register(CallbackType::Repeat, static fn(): null => null);
+        $b = $registry->register(CallbackType::Defer, static fn(): null => null);
 
-        foreach ($cases as [$type, $prefix]) {
-            $entry = $this->registry->register($type, fn() => null);
-            $this->assertStringStartsWith($prefix, $entry->id, "Type {$type->name} should prefix with {$prefix}");
+        $registry->unreference($a->id);
+        self::assertTrue($registry->hasActiveWork(), 'b still counts');
+        self::assertFalse($a->isActive());
+
+        $registry->disable($b->id);
+        self::assertFalse($registry->hasActiveWork());
+        self::assertFalse($b->enabled);
+
+        $registry->disable($a->id); // already inactive: the count does not go below zero
+        $registry->reference($a->id);
+        self::assertFalse($registry->hasActiveWork(), 'a is referenced again but disabled');
+
+        $registry->enable($a->id);
+        self::assertTrue($registry->hasActiveWork());
+
+        $registry->enable($a->id); // twice changes nothing
+        $registry->remove($a->id);
+        self::assertFalse($registry->hasActiveWork(), 'counted once, removed once');
+    }
+
+    public function testRemovingAnInactiveEntryLeavesTheCountAlone(): void
+    {
+        $registry = new CallbackRegistry();
+        $inactive = $registry->register(CallbackType::Delay, static fn(): null => null);
+        $other = $registry->register(CallbackType::Delay, static fn(): null => null);
+        $registry->disable($inactive->id);
+
+        $registry->remove($inactive->id);
+        $registry->remove($inactive->id);
+        $registry->remove('delay_99');
+
+        self::assertTrue($registry->hasActiveWork(), 'the other entry still counts');
+        self::assertFalse($registry->has($inactive->id));
+        self::assertCount(1, $registry);
+
+        $registry->disable($other->id);
+        self::assertFalse($registry->hasActiveWork(), 'and it was the only one counted');
+    }
+
+    public function testAnUnknownIdIsReportedByEveryOperationButRemove(): void
+    {
+        $registry = new CallbackRegistry();
+
+        foreach (['get', 'enable', 'disable', 'reference', 'unreference'] as $operation) {
+            try {
+                $registry->{$operation}('defer_7');
+                self::fail($operation . ' reports an unknown id');
+            } catch (UnknownCallbackException $e) {
+                self::assertSame(2050, $e->getCode());
+                self::assertStringContainsString('No callback is registered under "defer_7".', $e->getMessage());
+            }
         }
     }
 
-    public function testCancelRemovesEntry(): void
+    public function testTheTypeValuePrefixesTheId(): void
     {
-        $entry = $this->registry->register(CallbackType::Delay, fn() => null);
-        $this->assertTrue($this->registry->has($entry->id));
-
-        $this->registry->cancel($entry->id);
-        $this->assertFalse($this->registry->has($entry->id));
-    }
-
-    public function testDisableAndEnable(): void
-    {
-        $entry = $this->registry->register(CallbackType::Delay, fn() => null);
-        $this->assertTrue($this->registry->isEnabled($entry->id));
-
-        $this->registry->disable($entry->id);
-        $this->assertFalse($this->registry->isEnabled($entry->id));
-
-        $this->registry->enable($entry->id);
-        $this->assertTrue($this->registry->isEnabled($entry->id));
-    }
-
-    public function testReferenceAndUnreference(): void
-    {
-        $entry = $this->registry->register(CallbackType::Delay, fn() => null);
-        $this->assertTrue($this->registry->isReferenced($entry->id));
-
-        $this->registry->unreference($entry->id);
-        $this->assertFalse($this->registry->isReferenced($entry->id));
-
-        $this->registry->reference($entry->id);
-        $this->assertTrue($this->registry->isReferenced($entry->id));
-    }
-
-    public function testHasActiveWorkRespectsReferenceAndEnabled(): void
-    {
-        $this->assertFalse($this->registry->hasActiveWork());
-
-        $entry = $this->registry->register(CallbackType::Delay, fn() => null);
-        $this->assertTrue($this->registry->hasActiveWork());
-
-        // Unreferenced: not active work
-        $this->registry->unreference($entry->id);
-        $this->assertFalse($this->registry->hasActiveWork());
-
-        // Re-referenced but disabled: not active work
-        $this->registry->reference($entry->id);
-        $this->registry->disable($entry->id);
-        $this->assertFalse($this->registry->hasActiveWork());
-
-        // Both enabled and referenced: active
-        $this->registry->enable($entry->id);
-        $this->assertTrue($this->registry->hasActiveWork());
-    }
-
-    public function testIdsByType(): void
-    {
-        $this->registry->register(CallbackType::Delay, fn() => null);
-        $this->registry->register(CallbackType::Delay, fn() => null);
-        $this->registry->register(CallbackType::Readable, fn() => null);
-
-        $delayIds = $this->registry->idsByType(CallbackType::Delay);
-        $readIds = $this->registry->idsByType(CallbackType::Readable);
-        $signalIds = $this->registry->idsByType(CallbackType::Signal);
-
-        $this->assertCount(2, $delayIds);
-        $this->assertCount(1, $readIds);
-        $this->assertCount(0, $signalIds);
-    }
-
-    public function testGetThrowsForUnknownId(): void
-    {
-        $this->expectException(InvalidCallbackException::class);
-        $this->expectExceptionMessageMatches('/nonexistent/');
-
-        $this->registry->get('nonexistent');
-    }
-
-    public function testDisableThrowsForUnknownId(): void
-    {
-        $this->expectException(InvalidCallbackException::class);
-        $this->registry->disable('nonexistent');
-    }
-
-    public function testCount(): void
-    {
-        $this->assertSame(0, $this->registry->count());
-
-        $e1 = $this->registry->register(CallbackType::Delay, fn() => null);
-        $e2 = $this->registry->register(CallbackType::Readable, fn() => null);
-        $this->assertSame(2, $this->registry->count());
-
-        $this->registry->cancel($e1->id);
-        $this->assertSame(1, $this->registry->count());
-    }
-
-    public function testAllReturnsAllEntries(): void
-    {
-        $e1 = $this->registry->register(CallbackType::Delay, fn() => null);
-        $e2 = $this->registry->register(CallbackType::Signal, fn() => null);
-
-        $all = $this->registry->callbacks;
-        $this->assertCount(2, $all);
-        $this->assertArrayHasKey($e1->id, $all);
-        $this->assertArrayHasKey($e2->id, $all);
-    }
-
-    public function testEntryStoresCallbackAndValue(): void
-    {
-        $fn = fn() => 'hello';
-        $entry = $this->registry->register(CallbackType::Delay, $fn, 'timer_42');
-
-        $this->assertSame(CallbackType::Delay, $entry->type);
-        $this->assertSame('timer_42', $entry->value);
+        self::assertSame(
+            ['defer', 'delay', 'repeat', 'readable', 'writable', 'signal'],
+            array_map(static fn(CallbackType $type): string => $type->value, CallbackType::cases()),
+        );
     }
 }

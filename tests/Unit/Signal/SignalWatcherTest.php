@@ -4,127 +4,168 @@ declare(strict_types=1);
 
 namespace KaririCode\EventLoop\Tests\Unit\Signal;
 
+use KaririCode\EventLoop\Exception\UnsupportedSignalException;
 use KaririCode\EventLoop\Signal\SignalWatcher;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\RequiresFunction;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(SignalWatcher::class)]
+#[CoversClass(UnsupportedSignalException::class)]
+#[RequiresFunction('pcntl_signal')]
+#[RequiresFunction('posix_kill')]
 final class SignalWatcherTest extends TestCase
 {
-    private SignalWatcher $watcher;
-
-    protected function setUp(): void
+    protected function tearDown(): void
     {
-        $this->watcher = new SignalWatcher();
+        pcntl_signal(\SIGUSR1, \SIG_DFL);
+        pcntl_signal(\SIGUSR2, \SIG_DFL);
     }
 
-    public function testEmptyWatcherHasNoListeners(): void
+    public function testCallbacksRunOnTheLoopNotInsideTheHandler(): void
     {
-        self::assertFalse($this->watcher->hasListeners());
-        self::assertSame(0, $this->watcher->count());
-    }
-
-    public function testDispatchInvokesListeners(): void
-    {
-        if (!\function_exists('pcntl_signal')) {
-            self::markTestSkipped('ext-pcntl not available');
-        }
-
-        $received = null;
-        $this->watcher->add(SIGUSR1, static function (int $signal) use (&$received): void {
-            $received = $signal;
-        });
-
-        self::assertTrue($this->watcher->hasListeners());
-        self::assertSame(1, $this->watcher->count());
-
-        // Direct dispatch (simulates signal delivery)
-        $this->watcher->dispatch(SIGUSR1);
-
-        self::assertSame(SIGUSR1, $received);
-    }
-
-    public function testMultipleListenersPerSignal(): void
-    {
-        if (!\function_exists('pcntl_signal')) {
-            self::markTestSkipped('ext-pcntl not available');
-        }
-
+        $watcher = new SignalWatcher();
         $calls = [];
-
-        $this->watcher->add(SIGUSR1, static function () use (&$calls): void {
-            $calls[] = 'A';
-        });
-        $this->watcher->add(SIGUSR1, static function () use (&$calls): void {
-            $calls[] = 'B';
+        $watcher->add(\SIGUSR1, 'signal_1', static function (int $signal) use (&$calls): void {
+            $calls[] = $signal;
         });
 
-        self::assertSame(2, $this->watcher->count());
+        posix_kill(posix_getpid(), \SIGUSR1);
+        pcntl_signal_dispatch(); // what an async-signal interrupt would do
+        self::assertSame([], $calls, 'the handler only records the signal');
 
-        $this->watcher->dispatch(SIGUSR1);
+        $watcher->processPending();
+        self::assertSame([\SIGUSR1], $calls);
 
-        self::assertSame(['A', 'B'], $calls);
+        $watcher->processPending();
+        self::assertSame([\SIGUSR1], $calls, 'each arrival runs the callbacks once');
     }
 
-    public function testRemoveSpecificListener(): void
+    public function testEveryCallbackOfASignalRunsInOrderAndOthersDoNot(): void
     {
-        if (!\function_exists('pcntl_signal')) {
-            self::markTestSkipped('ext-pcntl not available');
+        $watcher = new SignalWatcher();
+        $calls = [];
+        $watcher->add(\SIGUSR1, 'signal_1', static function () use (&$calls): void {
+            $calls[] = 'usr1 first';
+        });
+        $watcher->add(\SIGUSR1, 'signal_2', static function () use (&$calls): void {
+            $calls[] = 'usr1 second';
+        });
+        $watcher->add(\SIGUSR2, 'signal_3', static function () use (&$calls): void {
+            $calls[] = 'usr2';
+        });
+
+        posix_kill(posix_getpid(), \SIGUSR1);
+        $watcher->processPending();
+
+        self::assertSame(['usr1 first', 'usr1 second'], $calls);
+        self::assertCount(3, $watcher);
+    }
+
+    public function testACallbackRemovedByAnEarlierOneDoesNotRun(): void
+    {
+        $watcher = new SignalWatcher();
+        $calls = [];
+        $watcher->add(\SIGUSR1, 'signal_1', static function () use (&$calls, $watcher): void {
+            $calls[] = 'first';
+            $watcher->remove('signal_2');
+        });
+        $watcher->add(\SIGUSR1, 'signal_2', static function () use (&$calls): void {
+            $calls[] = 'second';
+        });
+
+        posix_kill(posix_getpid(), \SIGUSR1);
+        $watcher->processPending();
+
+        self::assertSame(['first'], $calls);
+    }
+
+    public function testTheLastRemovalPutsBackThePreviousHandler(): void
+    {
+        $previous = static function (): void {};
+        pcntl_signal(\SIGUSR1, $previous);
+        $watcher = new SignalWatcher();
+
+        $watcher->add(\SIGUSR1, 'signal_1', static fn(): null => null);
+        $watcher->add(\SIGUSR1, 'signal_2', static fn(): null => null);
+        self::assertNotSame($previous, pcntl_signal_get_handler(\SIGUSR1));
+
+        $watcher->remove('signal_1');
+        self::assertNotSame($previous, pcntl_signal_get_handler(\SIGUSR1), 'one callback still watches');
+
+        $watcher->remove('signal_2');
+        $watcher->remove('signal_2');
+        self::assertSame($previous, pcntl_signal_get_handler(\SIGUSR1));
+        self::assertFalse($watcher->hasListeners());
+    }
+
+    public function testADefaultHandlerIsRestoredAsTheDefault(): void
+    {
+        pcntl_signal(\SIGUSR2, \SIG_IGN);
+        $watcher = new SignalWatcher();
+
+        $watcher->add(\SIGUSR2, 'signal_1', static fn(): null => null);
+        $watcher->remove('signal_1');
+
+        self::assertSame(\SIG_IGN, pcntl_signal_get_handler(\SIGUSR2));
+    }
+
+    public function testASignalThatArrivedForARemovedCallbackIsDropped(): void
+    {
+        $watcher = new SignalWatcher();
+        $calls = 0;
+        $watcher->add(\SIGUSR1, 'signal_1', static function () use (&$calls): void {
+            ++$calls;
+        });
+        posix_kill(posix_getpid(), \SIGUSR1);
+        pcntl_signal_dispatch();
+
+        $watcher->remove('signal_1');
+        $watcher->add(\SIGUSR1, 'signal_2', static function () use (&$calls): void {
+            ++$calls;
+        });
+        $watcher->processPending();
+
+        self::assertSame(0, $calls, 'the arrival belonged to a callback that is gone');
+    }
+
+    public function testUncatchableSignalsAreRefusedBeforePhpEndsTheProcess(): void
+    {
+        foreach ([\SIGKILL, \SIGSTOP, 0, 9999] as $signal) {
+            $watcher = new SignalWatcher();
+
+            try {
+                $watcher->add($signal, 'signal_1', static fn(): null => null);
+                self::fail('signal ' . $signal . ' is refused');
+            } catch (UnsupportedSignalException $e) {
+                self::assertSame(2301, $e->getCode());
+                self::assertStringContainsString('Signal ' . $signal . ' cannot be caught', $e->getMessage());
+            }
+
+            self::assertFalse($watcher->hasListeners(), 'nothing was registered');
         }
-
-        $callA = static function (): void {};
-        $callB = static function (): void {};
-
-        $this->watcher->add(SIGUSR2, $callA);
-        $this->watcher->add(SIGUSR2, $callB);
-        self::assertSame(2, $this->watcher->count());
-
-        $this->watcher->remove(SIGUSR2, $callA);
-        self::assertSame(1, $this->watcher->count());
     }
 
-    public function testRemoveLastListenerRestoresDefault(): void
+    public function testProcessingWithoutCallbacksDoesNothing(): void
     {
-        if (!\function_exists('pcntl_signal')) {
-            self::markTestSkipped('ext-pcntl not available');
-        }
+        $watcher = new SignalWatcher();
+        $watcher->processPending();
 
-        $callback = static function (): void {};
-        $this->watcher->add(SIGUSR1, $callback);
-        $this->watcher->remove(SIGUSR1, $callback);
-
-        self::assertFalse($this->watcher->hasListeners());
-        self::assertSame(0, $this->watcher->count());
+        self::assertCount(0, $watcher);
     }
 
-    public function testDispatchUnregisteredSignalIsNoOp(): void
+    public function testWithoutCallbacksItLeavesTheApplicationsSignalsUndispatched(): void
     {
-        // Should not throw
-        $this->watcher->dispatch(99);
+        $ran = [];
+        pcntl_signal(\SIGUSR2, static function () use (&$ran): void {
+            $ran[] = 'application handler';
+        });
+        posix_kill(posix_getpid(), \SIGUSR2);
 
-        self::assertFalse($this->watcher->hasListeners());
-    }
+        (new SignalWatcher())->processPending();
+        self::assertCount(0, $ran, 'a watcher with no callbacks does not call pcntl_signal_dispatch()');
 
-    public function testRemoveNonExistentSignalIsNoOp(): void
-    {
-        $this->watcher->remove(99, static fn() => null);
-
-        self::assertFalse($this->watcher->hasListeners());
-    }
-
-    public function testAddWithoutPcntlIsNoOp(): void
-    {
-        if (\function_exists('pcntl_signal')) {
-            // Cannot test graceful degradation when pcntl is available.
-            // The add() method works; just verify count.
-            $this->watcher->add(SIGUSR1, static fn() => null);
-            self::assertSame(1, $this->watcher->count());
-
-            return;
-        }
-
-        // pcntl not available — add should silently do nothing
-        $this->watcher->add(15, static fn() => null);
-        self::assertFalse($this->watcher->hasListeners());
+        pcntl_signal_dispatch();
+        self::assertCount(1, $ran);
     }
 }

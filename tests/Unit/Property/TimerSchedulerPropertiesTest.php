@@ -7,6 +7,7 @@ namespace KaririCode\EventLoop\Tests\Unit\Property;
 use Eris\Generators;
 use Eris\TestTrait;
 use KaririCode\EventLoop\Timer\TimerScheduler;
+use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -17,6 +18,7 @@ use PHPUnit\Framework\TestCase;
  * inputs; a failure is shrunk to the smallest counterexample, and ERIS_SEED
  * reproduces a run.
  */
+#[CoversClass(TimerScheduler::class)]
 final class TimerSchedulerPropertiesTest extends TestCase
 {
     use TestTrait;
@@ -29,6 +31,7 @@ final class TimerSchedulerPropertiesTest extends TestCase
                 $deadlines = []; // per timer: the window its deadline falls in (scheduling takes time)
                 $fired = [];
                 foreach ($delaysMs as $index => $ms) {
+                    self::assertIsInt($ms);
                     $before = TimerScheduler::now();
                     $timers->addTimer($ms / 1000, static function () use (&$fired, $index): void {
                         $fired[] = $index;

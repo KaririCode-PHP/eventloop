@@ -11,55 +11,24 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(TimerEntry::class)]
 final class TimerEntryTest extends TestCase
 {
-    public function testNextFireTimeCalculation(): void
+    public function testItIsDueItsIntervalAfterItWasScheduled(): void
     {
-        $entry = new TimerEntry(
-            id: 'tmr_1',
-            interval: 0.5,
-            periodic: false,
-            callback: static fn() => null,
-            scheduledAt: 1000.0,
-        );
+        $entry = new TimerEntry('tmr_1', 0.5, false, static fn(): null => null, scheduledAt: 10.0, sequence: 3);
 
-        self::assertSame(1000.5, $entry->nextFireTime);
+        self::assertSame(10.5, $entry->nextFireTime);
+        self::assertSame(['tmr_1', 0.5, false, 10.0, 3], [$entry->id, $entry->interval, $entry->periodic, $entry->scheduledAt, $entry->sequence]);
     }
 
-    public function testRescheduleCreatesNewInstance(): void
+    public function testReschedulingKeepsTheTimerAndMovesItsDueTime(): void
     {
-        $original = new TimerEntry(
-            id: 'tmr_1',
-            interval: 1.0,
-            periodic: true,
-            callback: static fn() => null,
-            scheduledAt: 100.0,
-        );
+        $callback = static fn(): null => null;
+        $original = new TimerEntry('tmr_2', 2.0, true, $callback, scheduledAt: 1.0, sequence: 1);
 
-        $rescheduled = $original->reschedule(200.0);
+        $next = $original->reschedule(5.0, 9);
 
-        self::assertNotSame($original, $rescheduled);
-        self::assertSame('tmr_1', $rescheduled->id);
-        self::assertSame(1.0, $rescheduled->interval);
-        self::assertTrue($rescheduled->periodic);
-        self::assertSame(200.0, $rescheduled->scheduledAt);
-        self::assertSame(201.0, $rescheduled->nextFireTime);
-
-        // Original unchanged (immutable)
-        self::assertSame(100.0, $original->scheduledAt);
-    }
-
-    public function testImmutability(): void
-    {
-        $entry = new TimerEntry(
-            id: 'tmr_x',
-            interval: 0.1,
-            periodic: false,
-            callback: static fn() => null,
-            scheduledAt: 50.0,
-        );
-
-        // readonly class — properties cannot be reassigned
-        self::assertSame('tmr_x', $entry->id);
-        self::assertSame(0.1, $entry->interval);
-        self::assertFalse($entry->periodic);
+        self::assertNotSame($original, $next);
+        self::assertSame(['tmr_2', 2.0, true, 5.0, 7.0, 9], [$next->id, $next->interval, $next->periodic, $next->scheduledAt, $next->nextFireTime, $next->sequence]);
+        self::assertSame($callback, $next->callback);
+        self::assertSame(3.0, $original->nextFireTime, 'the original is not changed');
     }
 }

@@ -7,181 +7,221 @@ namespace KaririCode\EventLoop\Tests\Unit\Cancellation;
 use KaririCode\EventLoop\Cancellation\CancellationSource;
 use KaririCode\EventLoop\Cancellation\CancellationToken;
 use KaririCode\EventLoop\Cancellation\CompositeCancellation;
+use KaririCode\EventLoop\Cancellation\TimeoutCancellation;
 use KaririCode\EventLoop\Exception\CancelledException;
-use KaririCode\EventLoop\Exception\EventLoopException;
+use KaririCode\EventLoop\Exception\LoopMisuseException;
+use KaririCode\EventLoop\LoopDriver;
+use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
+#[CoversClass(CancellationToken::class)]
+#[CoversClass(CancellationSource::class)]
+#[CoversClass(CompositeCancellation::class)]
+#[CoversClass(TimeoutCancellation::class)]
+#[CoversClass(CancelledException::class)]
+#[CoversClass(LoopMisuseException::class)]
 final class CancellationTest extends TestCase
 {
-    // ── CancellationToken ───────────────────────────────────────────────
-
-    public function testTokenStartsUncancelled(): void
-    {
-        $token = new CancellationToken();
-        $this->assertFalse($token->isCancelled());
-    }
-
-    public function testThrowIfCancelledDoesNothingWhenNotCancelled(): void
-    {
-        $token = new CancellationToken();
-        $token->throwIfCancelled(); // should not throw
-        $this->assertFalse($token->isCancelled());
-    }
-
-    public function testThrowIfCancelledThrowsWhenCancelled(): void
-    {
-        $token = new CancellationToken();
-        $token->trigger();
-
-        $this->expectException(CancelledException::class);
-        $token->throwIfCancelled();
-    }
-
-    public function testOnCancelListenerFiresOnTrigger(): void
-    {
-        $token = new CancellationToken();
-        $fired = false;
-
-        $token->onCancel(function () use (&$fired): void {
-            $fired = true;
-        });
-
-        $this->assertFalse($fired);
-        $token->trigger();
-        $this->assertTrue($fired);
-    }
-
-    public function testOnCancelFiresImmediatelyIfAlreadyCancelled(): void
-    {
-        $token = new CancellationToken();
-        $token->trigger();
-
-        $fired = false;
-        $token->onCancel(function () use (&$fired): void {
-            $fired = true;
-        });
-
-        $this->assertTrue($fired, 'Listener should fire immediately when registered on cancelled token');
-    }
-
-    public function testDoubleTriggerIsIdempotent(): void
-    {
-        $token = new CancellationToken();
-        $count = 0;
-
-        $token->onCancel(function () use (&$count): void {
-            ++$count;
-        });
-        $token->trigger();
-        $token->trigger(); // second trigger should be no-op
-
-        $this->assertSame(1, $count);
-    }
-
-    public function testTriggerWithCustomReason(): void
-    {
-        $token = new CancellationToken();
-        $token->trigger(CancelledException::cancelled('custom reason'));
-
-        try {
-            $token->throwIfCancelled();
-            $this->fail('Should have thrown');
-        } catch (CancelledException $e) {
-            $this->assertSame('custom reason', $e->getMessage());
-        }
-    }
-
-    // ── CancellationSource ──────────────────────────────────────────────
-
-    public function testSourceCancelsToken(): void
-    {
-        $source = new CancellationSource();
-        $this->assertFalse($source->isCancelled());
-
-        $source->cancel();
-        $this->assertTrue($source->isCancelled());
-        $this->assertTrue($source->token->isCancelled());
-    }
-
-    public function testSourceCancelWithReason(): void
-    {
-        $source = new CancellationSource();
-        $source->cancel('timeout');
-
-        try {
-            $source->token->throwIfCancelled();
-            $this->fail('Should have thrown');
-        } catch (CancelledException $e) {
-            $this->assertSame('timeout', $e->getMessage());
-        }
-    }
-
-    public function testSourceTokenIsReadOnly(): void
+    public function testATokenIsCancelledOnceWithTheSourcesReason(): void
     {
         $source = new CancellationSource();
         $token = $source->token;
+        self::assertFalse($token->isCancelled());
+        $token->throwIfCancelled(); // nothing yet
 
-        // Token has no public cancel method — only trigger() which is @internal
-        // Verify the token itself cannot cancel:
-        $this->assertFalse($token->isCancelled());
+        $source->cancel('user closed the tab');
+        $source->cancel('second reason');
+
+        self::assertTrue($source->isCancelled());
+
+        try {
+            $token->throwIfCancelled();
+            self::fail('cancelled');
+        } catch (CancelledException $e) {
+            self::assertSame(2400, $e->getCode());
+            self::assertStringEndsWith('The operation was cancelled: "user closed the tab".', $e->getMessage());
+        }
     }
 
-    // ── CompositeCancellation ───────────────────────────────────────────
-
-    public function testCompositeRequiresAtLeastTwoTokens(): void
+    public function testWithoutAReasonTheMessageSaysCancelled(): void
     {
-        $this->expectException(EventLoopException::class);
-        $this->expectExceptionCode(2061);
-        $this->expectExceptionMessage('at least 2 tokens');
+        $source = new CancellationSource();
+        $source->cancel();
 
-        new CompositeCancellation(new CancellationToken());
+        $this->expectExceptionMessage('[EL_2400] The operation was cancelled.');
+        $source->token->throwIfCancelled();
     }
 
-    public function testCompositeCancelsWhenFirstSourceFires(): void
+    public function testListenersRunInOrderOnceAndAtOnceWhenAlreadyCancelled(): void
     {
-        $source1 = new CancellationSource();
-        $source2 = new CancellationSource();
+        $source = new CancellationSource();
+        $calls = [];
+        $source->token->onCancel(static function (CancelledException $reason) use (&$calls): void {
+            $calls[] = 'first ' . $reason->getCode();
+        });
+        $source->token->onCancel(static function () use (&$calls): void {
+            $calls[] = 'second';
+        });
 
-        $composite = new CompositeCancellation($source1->token, $source2->token);
+        $source->cancel();
+        $source->cancel();
+        $source->token->onCancel(static function () use (&$calls): void {
+            $calls[] = 'late';
+        });
 
-        $this->assertFalse($composite->token->isCancelled());
-
-        $source1->cancel('first');
-        $this->assertTrue($composite->token->isCancelled());
+        self::assertSame(['first 2400', 'second', 'late'], $calls);
     }
 
-    public function testCompositeCancelsWhenSecondSourceFires(): void
+    public function testAnUnsubscribedListenerDoesNotRun(): void
     {
-        $source1 = new CancellationSource();
-        $source2 = new CancellationSource();
+        $source = new CancellationSource();
+        $calls = [];
+        $kept = $source->token->onCancel(static function () use (&$calls): void {
+            $calls[] = 'kept';
+        });
+        $dropped = $source->token->onCancel(static function () use (&$calls): void {
+            $calls[] = 'dropped';
+        });
 
-        $composite = new CompositeCancellation($source1->token, $source2->token);
+        $source->token->unsubscribe($dropped);
+        $source->token->unsubscribe(999);
+        $source->cancel();
 
-        $source2->cancel('second');
-        $this->assertTrue($composite->token->isCancelled());
+        self::assertNotSame($kept, $dropped, 'each subscription has its own id');
+        self::assertSame(['kept'], $calls);
     }
 
-    public function testCompositeWithPreCancelledToken(): void
+    public function testEveryListenerRunsEvenIfOneThrowsThenTheFirstFailureSurfaces(): void
     {
-        $source1 = new CancellationSource();
-        $source1->cancel('already');
+        $source = new CancellationSource();
+        $calls = [];
+        $source->token->onCancel(static function () use (&$calls): never {
+            $calls[] = 'first';
 
-        $source2 = new CancellationSource();
+            throw new \RuntimeException('first failure');
+        });
+        $source->token->onCancel(static function () use (&$calls): never {
+            $calls[] = 'second';
 
-        $composite = new CompositeCancellation($source1->token, $source2->token);
-        $this->assertTrue($composite->token->isCancelled(), 'Composite should be cancelled if any source is pre-cancelled');
+            throw new \RuntimeException('second failure');
+        });
+        $source->token->onCancel(static function () use (&$calls): void {
+            $calls[] = 'third';
+        });
+
+        try {
+            $source->cancel();
+            self::fail('the failure surfaces');
+        } catch (\RuntimeException $e) {
+            self::assertSame('first failure', $e->getMessage());
+        }
+
+        self::assertSame(['first', 'second', 'third'], $calls);
+        self::assertTrue($source->isCancelled());
     }
 
-    public function testCompositeWithThreeTokens(): void
+    public function testACompositeIsCancelledByAnySourceWithThatSourcesReason(): void
     {
-        $s1 = new CancellationSource();
-        $s2 = new CancellationSource();
-        $s3 = new CancellationSource();
+        foreach ([0, 1, 2] as $which) {
+            $sources = [new CancellationSource(), new CancellationSource(), new CancellationSource()];
+            $composite = new CompositeCancellation($sources[0]->token, $sources[1]->token, $sources[2]->token);
 
-        $composite = new CompositeCancellation($s1->token, $s2->token, $s3->token);
+            $sources[$which]->cancel('source ' . $which);
 
-        $this->assertFalse($composite->token->isCancelled());
-        $s3->cancel();
-        $this->assertTrue($composite->token->isCancelled());
+            try {
+                $composite->token->throwIfCancelled();
+                self::fail('cancelled by source ' . $which);
+            } catch (CancelledException $e) {
+                self::assertStringContainsString('"source ' . $which . '"', $e->getMessage());
+            }
+        }
+    }
+
+    public function testACompositeOfAnAlreadyCancelledTokenKeepsItsReason(): void
+    {
+        $done = new CancellationSource();
+        $done->cancel('shutdown');
+
+        $composite = new CompositeCancellation((new CancellationSource())->token, $done->token);
+
+        $this->expectExceptionMessage('"shutdown"');
+        $composite->token->throwIfCancelled();
+    }
+
+    public function testADisposedCompositeLeavesItsSourcesAlone(): void
+    {
+        $shutdown = new CancellationSource();
+        $request = new CancellationSource();
+        $composite = new CompositeCancellation($shutdown->token, $request->token);
+
+        $composite->dispose();
+        $composite->dispose();
+        $shutdown->cancel();
+
+        self::assertFalse($composite->token->isCancelled(), 'no listener of the composite was left on the long-lived token');
+    }
+
+    public function testACompositeNeedsTwoTokens(): void
+    {
+        $this->expectException(LoopMisuseException::class);
+        $this->expectExceptionCode(2450);
+        $this->expectExceptionMessage('needs at least two tokens; 1 given.');
+
+        new CompositeCancellation((new CancellationSource())->token);
+    }
+
+    public function testATimeoutCancelsTheTokenWithoutKeepingTheLoopAlive(): void
+    {
+        $loop = new LoopDriver();
+        $timeout = new TimeoutCancellation($loop, 0.01);
+        $loop->delay(0.05, static fn(): null => null);
+
+        $loop->run();
+
+        try {
+            $timeout->token->throwIfCancelled();
+            self::fail('timed out');
+        } catch (CancelledException $e) {
+            self::assertSame(2401, $e->getCode());
+            self::assertStringEndsWith('The operation was cancelled after 0.01s without finishing.', $e->getMessage());
+        }
+
+        $timeout->dispose(); // after firing: nothing to cancel
+    }
+
+    public function testAPendingTimeoutDoesNotHoldRun(): void
+    {
+        $loop = new LoopDriver();
+        $timeout = new TimeoutCancellation($loop, 60.0);
+        $started = hrtime(true);
+
+        $loop->run();
+
+        self::assertLessThan(1.0, (hrtime(true) - $started) / 1e9, 'the timer is unreferenced');
+        self::assertFalse($timeout->token->isCancelled());
+        self::assertSame(1, $loop->activeTimerCount);
+        $timeout->dispose();
+        self::assertSame(0, $loop->activeTimerCount);
+    }
+
+    public function testADisposedTimeoutNeverCancels(): void
+    {
+        $loop = new LoopDriver();
+        $timeout = new TimeoutCancellation($loop, 0.01);
+        $timeout->dispose();
+        $timeout->dispose();
+        $loop->delay(0.05, static fn(): null => null);
+
+        $loop->run();
+
+        self::assertFalse($timeout->token->isCancelled());
+    }
+
+    public function testATimeoutMustBeAValidDelay(): void
+    {
+        $this->expectException(LoopMisuseException::class);
+        $this->expectExceptionCode(2100);
+
+        new TimeoutCancellation(new LoopDriver(), -1.0);
     }
 }

@@ -4,332 +4,599 @@ declare(strict_types=1);
 
 namespace KaririCode\EventLoop\Tests\Integration;
 
-use KaririCode\EventLoop\Callback\CallbackType;
+use KaririCode\EventLoop\Adapter\LoopBackend;
+use KaririCode\EventLoop\Adapter\NativeAdapter;
+use KaririCode\EventLoop\Callback\CallbackRegistry;
+use KaririCode\EventLoop\Exception\InvalidStreamException;
+use KaririCode\EventLoop\Exception\LoopMisuseException;
+use KaririCode\EventLoop\Exception\UnknownCallbackException;
+use KaririCode\EventLoop\Exception\UnsupportedSignalException;
 use KaririCode\EventLoop\LoopDriver;
+use KaririCode\EventLoop\LoopFactory;
+use KaririCode\EventLoop\Signal\SignalWatcher;
+use KaririCode\EventLoop\Stream\StreamWatcher;
+use KaririCode\EventLoop\Timer\TimerScheduler;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\RequiresFunction;
 use PHPUnit\Framework\TestCase;
 
+#[CoversClass(LoopDriver::class)]
+#[CoversClass(LoopFactory::class)]
+#[CoversClass(LoopBackend::class)]
+#[CoversClass(NativeAdapter::class)]
+#[CoversClass(CallbackRegistry::class)]
+#[CoversClass(TimerScheduler::class)]
+#[CoversClass(StreamWatcher::class)]
+#[CoversClass(SignalWatcher::class)]
 final class LoopDriverTest extends TestCase
 {
-    private LoopDriver $loop;
+    /** @var list<resource> */
+    private array $open = [];
 
-    protected function setUp(): void
+    protected function tearDown(): void
     {
-        $this->loop = new LoopDriver();
+        foreach ($this->open as $stream) {
+            if (\is_resource($stream)) {
+                fclose($stream);
+            }
+        }
     }
 
-    // ── Lifecycle ────────────────────────────────────────────────────────
-
-    public function testRunAndStopLifecycle(): void
+    public function testRunReturnsAtOnceWithNothingToDoAndAfterTheLastCallback(): void
     {
-        $ticked = false;
+        $loop = LoopFactory::create();
+        $loop->run();
+        self::assertFalse($loop->isRunning());
 
-        $this->loop->defer(function () use (&$ticked): void {
-            $ticked = true;
-            $this->loop->stop();
+        $running = null;
+        $loop->delay(0.01, static function () use ($loop, &$running): void {
+            $running = $loop->isRunning();
         });
+        $loop->run();
 
-        $this->loop->run();
-        $this->assertTrue($ticked);
-        $this->assertFalse($this->loop->isRunning());
+        self::assertTrue($running);
+        self::assertFalse($loop->isRunning());
+        self::assertSame('native', $loop->adapterName);
     }
 
-    public function testLoopStopsWhenNoWorkRemains(): void
+    public function testCallbacksRunInLoopOrder(): void
     {
-        $count = 0;
-
-        $this->loop->delay(0.01, function () use (&$count): void {
-            ++$count;
-        });
-
-        $this->loop->run();
-        $this->assertSame(1, $count);
-    }
-
-    // ── Timers (modern API) ─────────────────────────────────────────────
-
-    public function testDelayReturnsCallbackId(): void
-    {
-        $id = $this->loop->delay(1.0, fn() => null);
-        $this->assertIsString($id);
-        $this->assertStringStartsWith('delay_', $id);
-    }
-
-    public function testRepeatReturnsCallbackId(): void
-    {
-        $id = $this->loop->repeat(1.0, fn() => null);
-        $this->assertIsString($id);
-        $this->assertStringStartsWith('repeat_', $id);
-    }
-
-    public function testDelayFiresOnce(): void
-    {
-        $count = 0;
-
-        $this->loop->delay(0.01, function () use (&$count): void {
-            ++$count;
-        });
-
-        $this->loop->delay(0.05, fn() => $this->loop->stop());
-        $this->loop->run();
-
-        $this->assertSame(1, $count);
-    }
-
-    public function testRepeatFiresMultipleTimes(): void
-    {
-        $count = 0;
-
-        $id = $this->loop->repeat(0.01, function () use (&$count): void {
-            ++$count;
-        });
-
-        $this->loop->delay(0.06, function () use ($id): void {
-            $this->loop->cancel($id);
-            $this->loop->stop();
-        });
-
-        $this->loop->run();
-        $this->assertGreaterThanOrEqual(2, $count);
-    }
-
-    public function testAddTimerAliasesDelay(): void
-    {
-        $id = $this->loop->addTimer(1.0, fn() => null);
-        $this->assertStringStartsWith('delay_', $id);
-    }
-
-    public function testAddPeriodicTimerAliasesRepeat(): void
-    {
-        $id = $this->loop->addPeriodicTimer(1.0, fn() => null);
-        $this->assertStringStartsWith('repeat_', $id);
-    }
-
-    // ── Immediate Callbacks ─────────────────────────────────────────────
-
-    public function testDeferExecutesOnNextTick(): void
-    {
+        $loop = new LoopDriver();
         $order = [];
-
-        $this->loop->defer(function () use (&$order): void {
-            $order[] = 'deferred';
-            $this->loop->stop();
-        });
-
-        $order[] = 'before-run';
-        $this->loop->run();
-
-        $this->assertSame(['before-run', 'deferred'], $order);
-    }
-
-    public function testDeferReturnsCallbackId(): void
-    {
-        $id = $this->loop->defer(fn() => null);
-        $this->assertStringStartsWith('defer_', $id);
-    }
-
-    public function testQueueMicrotaskExecutes(): void
-    {
-        $executed = false;
-
-        $this->loop->defer(function () use (&$executed): void {
-            $this->loop->queue(function () use (&$executed): void {
-                $executed = true;
+        $loop->delay(0.0, static function () use (&$order, $loop): void {
+            $order[] = 'delay';
+            $loop->queue(static function () use (&$order): void {
+                $order[] = 'microtask after delay';
             });
-            $this->loop->stop();
+        });
+        $loop->defer(static function () use (&$order, $loop): void {
+            $order[] = 'defer';
+            $loop->defer(static function () use (&$order): void {
+                $order[] = 'deferred by a defer: next tick';
+            });
+        });
+        $loop->queue(static function () use (&$order): void {
+            $order[] = 'microtask queued before run';
         });
 
-        $this->loop->run();
-        $this->assertTrue($executed);
+        $loop->run();
+
+        self::assertSame(['microtask queued before run', 'defer', 'delay', 'microtask after delay', 'deferred by a defer: next tick'], $order);
     }
 
-    public function testFutureTickAliasWorks(): void
+    public function testADelayRunsOnceAndARepeatUntilCancelled(): void
     {
-        $executed = false;
+        $loop = new LoopDriver();
+        $delays = 0;
+        $repeats = 0;
+        $repeat = $loop->repeat(0.001, static function () use (&$repeats): void {
+            ++$repeats;
+        });
+        $loop->delay(0.001, static function () use (&$delays): void {
+            ++$delays;
+        });
+        $loop->delay(0.05, static fn() => $loop->cancel($repeat));
 
-        $this->loop->futureTick(function () use (&$executed): void {
-            $executed = true;
-            $this->loop->stop();
+        $loop->run();
+
+        self::assertSame(1, $delays);
+        self::assertGreaterThan(2, $repeats);
+        self::assertSame(0, $loop->activeTimerCount);
+    }
+
+    public function testIdsNameTheirKind(): void
+    {
+        $loop = new LoopDriver();
+        [$a] = $this->pair();
+
+        $ids = [
+            $loop->delay(1.0, static fn(): null => null),
+            $loop->repeat(1.0, static fn(): null => null),
+            $loop->defer(static fn(): null => null),
+            $loop->onReadable($a, static fn(): null => null),
+            $loop->onWritable($a, static fn(): null => null),
+        ];
+
+        self::assertSame(['delay_1', 'repeat_2', 'defer_3', 'readable_4', 'writable_5'], $ids);
+    }
+
+    public function testAOneShotCallbackIsUnregisteredBeforeItRuns(): void
+    {
+        $loop = new LoopDriver();
+        $id = '';
+        $id = $loop->delay(0.0, static function () use ($loop, &$id): void {
+            $loop->cancel($id); // a no-op: it is already gone
+
+            try {
+                $loop->enable($id);
+            } catch (UnknownCallbackException) {
+                $loop->queue(static fn(): null => null);
+            }
         });
 
-        $this->loop->run();
-        $this->assertTrue($executed);
+        $loop->run();
+        $loop->disable($id); // releasing a callback that is gone is a no-op
+
+        $this->expectException(UnknownCallbackException::class);
+        $loop->reference($id);
     }
 
-    // ── Streams ─────────────────────────────────────────────────────────
-
-    public function testOnReadableReturnsCallbackId(): void
+    public function testADisabledTimerNeitherRunsNorKeepsTheLoopAlive(): void
     {
-        $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
-        stream_set_blocking($pair[0], false);
-        stream_set_blocking($pair[1], false);
-
-        $id = $this->loop->onReadable($pair[0], fn() => null);
-        $this->assertStringStartsWith('readable_', $id);
-
-        fclose($pair[0]);
-        fclose($pair[1]);
-    }
-
-    public function testOnWritableReturnsCallbackId(): void
-    {
-        $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
-        stream_set_blocking($pair[0], false);
-        stream_set_blocking($pair[1], false);
-
-        $id = $this->loop->onWritable($pair[0], fn() => null);
-        $this->assertStringStartsWith('writable_', $id);
-
-        fclose($pair[0]);
-        fclose($pair[1]);
-    }
-
-    public function testStreamReadWriteCycle(): void
-    {
-        $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
-        stream_set_blocking($pair[0], false);
-        stream_set_blocking($pair[1], false);
-
-        $received = null;
-
-        $this->loop->onWritable($pair[1], function ($stream): void {
-            fwrite($stream, 'hello');
-            $this->loop->removeWriteStream($stream);
-        });
-
-        $this->loop->onReadable($pair[0], function ($stream) use (&$received): void {
-            $received = fread($stream, 1024);
-            $this->loop->removeReadStream($stream);
-            $this->loop->stop();
-        });
-
-        $this->loop->delay(0.5, fn() => $this->loop->stop());
-        $this->loop->run();
-
-        $this->assertSame('hello', $received);
-        fclose($pair[0]);
-        fclose($pair[1]);
-    }
-
-    // ── Unified Callback Management ─────────────────────────────────────
-
-    public function testCancelRemovesTimer(): void
-    {
+        $loop = new LoopDriver();
         $fired = false;
-
-        $id = $this->loop->delay(0.01, function () use (&$fired): void {
+        $id = $loop->delay(0.0, static function () use (&$fired): void {
             $fired = true;
         });
+        $loop->disable($id);
+        $loop->disable($id); // twice changes nothing
 
-        $this->loop->cancel($id);
-        $this->loop->delay(0.05, fn() => $this->loop->stop());
-        $this->loop->run();
+        $started = hrtime(true);
+        $loop->run();
 
-        $this->assertFalse($fired);
+        self::assertFalse($fired);
+        self::assertLessThan(0.5, (hrtime(true) - $started) / 1e9);
+        self::assertSame(0, $loop->activeTimerCount, 'disabling takes it off the scheduler');
     }
 
-    public function testCancelOnUnknownIdIsNoOp(): void
+    public function testEnablingAnEnabledCallbackChangesNothing(): void
     {
-        $this->loop->cancel('nonexistent_id');
-        $this->assertTrue(true);
-    }
-
-    public function testUnreferenceAllowsLoopToStop(): void
-    {
-        $id = $this->loop->repeat(0.01, fn() => null);
-        $this->loop->unreference($id);
-
-        $this->loop->defer(fn() => null);
-
-        $start = microtime(true);
-        $this->loop->run();
-        $elapsed = microtime(true) - $start;
-
-        $this->assertLessThan(1.0, $elapsed);
-    }
-
-    // ── Error Handler ───────────────────────────────────────────────────
-
-    public function testErrorHandlerCatchesCallbackExceptions(): void
-    {
-        $caught = null;
-
-        $this->loop->setErrorHandler(function (\Throwable $e) use (&$caught): void {
-            $caught = $e->getMessage();
+        $loop = new LoopDriver();
+        $runs = [];
+        $id = $loop->delay(0.0, static function () use (&$runs): void {
+            $runs[] = 'ran';
         });
 
-        $this->loop->defer(function (): void {
+        $loop->enable($id);
+        $loop->run();
+
+        self::assertCount(1, $runs, 'armed once');
+    }
+
+    public function testTheBackendItIsGivenIsTheOneItDrives(): void
+    {
+        $backend = LoopBackend::native();
+        $loop = new LoopDriver($backend);
+
+        $id = $loop->delay(10.0, static fn(): null => null);
+
+        self::assertCount(1, $backend->timers, 'registered on the scheduler passed in');
+        $loop->cancel($id);
+        self::assertCount(0, $backend->timers);
+    }
+
+    public function testEnablingADelayStartsItsFullDelayAgain(): void
+    {
+        $loop = new LoopDriver();
+        $firedAt = null;
+        $id = $loop->delay(0.05, static function () use (&$firedAt): void {
+            $firedAt = hrtime(true);
+        });
+        $loop->disable($id);
+        usleep(60_000); // past the original due time
+
+        $enabledAt = hrtime(true);
+        $loop->enable($id);
+        $loop->enable($id); // twice changes nothing
+        $loop->run();
+
+        self::assertNotNull($firedAt);
+        self::assertGreaterThanOrEqual(0.045, ($firedAt - $enabledAt) / 1e9);
+        self::assertSame(0, $loop->activeTimerCount);
+    }
+
+    public function testADisabledRepeatPausesAndResumes(): void
+    {
+        $loop = new LoopDriver();
+        $runs = 0;
+        $repeat = $loop->repeat(0.001, static function () use (&$runs): void {
+            ++$runs;
+        });
+        $loop->disable($repeat);
+        $loop->delay(0.03, static function () use ($loop, $repeat, &$runs): void {
+            self::assertSame(0, $runs, 'it did not run while disabled');
+            $loop->enable($repeat);
+            $loop->delay(0.03, static fn() => $loop->cancel($repeat));
+        });
+
+        $loop->run();
+
+        self::assertGreaterThan(0, $runs);
+    }
+
+    public function testADisabledDeferRunsOnlyAfterEnable(): void
+    {
+        $loop = new LoopDriver();
+        $runs = 0;
+        $defer = $loop->defer(static function () use (&$runs): void {
+            ++$runs;
+        });
+        $loop->disable($defer);
+        $loop->run();
+        self::assertSame(0, $runs, 'the queued tick is skipped');
+
+        $loop->enable($defer);
+        $loop->run();
+        self::assertSame(1, $runs);
+    }
+
+    public function testAnUnreferencedCallbackRunsButDoesNotKeepTheLoopAlive(): void
+    {
+        $loop = new LoopDriver();
+        $runs = 0;
+        $repeat = $loop->repeat(0.001, static function () use (&$runs): void {
+            ++$runs;
+        });
+        $loop->unreference($repeat);
+        $loop->delay(0.03, static fn(): null => null);
+
+        $loop->run();
+
+        self::assertGreaterThan(0, $runs, 'it ran while the delay kept the loop alive');
+        self::assertSame(1, $loop->activeTimerCount, 'and is still registered');
+
+        $loop->reference($repeat);
+        $loop->delay(0.01, static fn() => $loop->cancel($repeat));
+        $loop->run();
+        self::assertSame(0, $loop->activeTimerCount);
+    }
+
+    public function testReleasingAnUnknownIdIsANoOpButReactivatingOneIsReported(): void
+    {
+        $loop = new LoopDriver();
+        $loop->cancel('delay_404');
+        $loop->disable('delay_404');
+        $loop->unreference('delay_404');
+
+        foreach (['enable', 'reference'] as $operation) {
+            try {
+                $loop->{$operation}('delay_404');
+                self::fail($operation);
+            } catch (UnknownCallbackException $e) {
+                self::assertSame(2050, $e->getCode());
+            }
+        }
+    }
+
+    public function testSeveralCallbacksCanReadOneStream(): void
+    {
+        $loop = new LoopDriver();
+        [$a, $b] = $this->pair();
+        $calls = [];
+        $first = '';
+        $first = $loop->onReadable($a, static function (mixed $stream) use (&$calls, $loop, &$first): void {
+            self::assertIsResource($stream);
+            $calls[] = 'first:' . fread($stream, 4);
+            $loop->cancel($first);
+        });
+        $loop->onReadable($a, static function ($stream) use (&$calls, $loop): void {
+            $calls[] = 'second';
+            $loop->cancel('readable_2');
+        });
+        fwrite($b, 'ping');
+
+        $loop->run();
+
+        self::assertSame(['first:ping', 'second'], $calls, 'both ran, then the loop ended: nothing was left dangling');
+        self::assertSame(0, $loop->activeStreamCount);
+    }
+
+    public function testAStreamCallbackWaitsAcrossTicksForItsStream(): void
+    {
+        $loop = new LoopDriver();
+        [$a, $b] = $this->pair();
+        $read = [];
+        $id = '';
+        $id = $loop->onReadable($a, static function (mixed $stream) use (&$read, $loop, &$id): void {
+            self::assertIsResource($stream);
+            $read[] = fread($stream, 16);
+            $loop->cancel($id);
+        });
+        $loop->delay(0.12, static fn() => fwrite($b, 'late')); // a few idle ticks first
+
+        $loop->run();
+
+        self::assertSame(['late'], $read, 'an open stream keeps its callback from tick to tick');
+    }
+
+    public function testAWritableStreamRunsItsCallback(): void
+    {
+        $loop = new LoopDriver();
+        [$a] = $this->pair();
+        $written = 0;
+        $id = '';
+        $id = $loop->onWritable($a, static function (mixed $stream) use (&$written, $loop, &$id): void {
+            self::assertIsResource($stream);
+            $written = (int) fwrite($stream, 'pong');
+            $loop->cancel($id);
+        });
+
+        $loop->run();
+
+        self::assertSame(4, $written);
+    }
+
+    public function testClosingAWatchedStreamCancelsItsCallbacks(): void
+    {
+        $loop = new LoopDriver();
+        [$a, $b] = $this->pair();
+        $reads = 0;
+        $loop->onReadable($a, static function (mixed $stream) use (&$reads): void {
+            self::assertIsResource($stream);
+            ++$reads;
+            fread($stream, 16);
+            fclose($stream);
+        });
+        $loop->onWritable($a, static fn(): null => null);
+        fwrite($b, 'bye');
+
+        $started = hrtime(true);
+        $loop->run();
+
+        self::assertSame(1, $reads);
+        self::assertSame(0, $loop->activeStreamCount);
+        self::assertLessThan(1.0, (hrtime(true) - $started) / 1e9, 'the closed stream did not keep the loop alive');
+    }
+
+    public function testAClosedStreamCannotBeEnabledAgain(): void
+    {
+        $loop = new LoopDriver();
+        [$a] = $this->pair();
+        $id = $loop->onReadable($a, static fn(): null => null);
+        $loop->disable($id);
+        fclose($a);
+
+        try {
+            $loop->enable($id);
+            self::fail('refused');
+        } catch (InvalidStreamException) {
+        }
+
+        $loop->run(); // the disabled callback does not hold the loop
+        self::assertSame(0, $loop->activeStreamCount);
+        $loop->cancel($id);
+    }
+
+    public function testARefusedRegistrationLeavesNothingBehind(): void
+    {
+        $loop = new LoopDriver();
+
+        try {
+            $loop->delay(-1.0, static fn(): null => null);
+            self::fail('refused');
+        } catch (LoopMisuseException $e) {
+            self::assertSame(2100, $e->getCode());
+        }
+
+        $closed = fopen('php://memory', 'r');
+        self::assertIsResource($closed);
+        fclose($closed);
+
+        try {
+            $loop->onReadable($closed, static fn(): null => null);
+            self::fail('refused');
+        } catch (InvalidStreamException) {
+        }
+
+        $started = hrtime(true);
+        $loop->run();
+        self::assertLessThan(0.5, (hrtime(true) - $started) / 1e9, 'no dangling entry keeps the loop alive');
+
+        $this->expectException(UnknownCallbackException::class);
+        $loop->enable('delay_1');
+    }
+
+    #[RequiresFunction('posix_kill')]
+    public function testASignalCallbackRunsOnTheLoop(): void
+    {
+        $loop = new LoopDriver();
+        $received = [];
+        $id = '';
+        $id = $loop->onSignal(\SIGUSR1, static function (int $signal) use (&$received, $loop, &$id): void {
+            $received[] = $signal;
+            $loop->cancel($id);
+        });
+        $loop->defer(static fn() => posix_kill(posix_getpid(), \SIGUSR1));
+
+        $loop->run();
+
+        self::assertSame([\SIGUSR1], $received);
+        self::assertSame(0, $loop->activeSignalCount);
+        self::assertSame(\SIG_DFL, pcntl_signal_get_handler(\SIGUSR1), 'the previous handler is back');
+    }
+
+    #[RequiresFunction('pcntl_signal')]
+    public function testAnUncatchableSignalIsRefused(): void
+    {
+        $loop = new LoopDriver();
+
+        $this->expectException(UnsupportedSignalException::class);
+        $loop->onSignal(\SIGKILL, static fn(): null => null);
+    }
+
+    public function testTheErrorHandlerReceivesWhatCallbacksThrowAndCanBeCleared(): void
+    {
+        $loop = new LoopDriver();
+        $errors = [];
+        $loop->handleErrorsWith(static function (\Throwable $error) use (&$errors): void {
+            $errors[] = $error->getMessage();
+        });
+        $loop->delay(0.0, static fn(): never => throw new \RuntimeException('first'));
+        $loop->defer(static fn(): never => throw new \RuntimeException('second'));
+        $loop->run();
+
+        self::assertSame(['second', 'first'], $errors);
+
+        $loop->handleErrorsWith(null);
+        $loop->defer(static fn(): never => throw new \RuntimeException('unhandled'));
+
+        try {
+            $loop->run();
+            self::fail('without a handler it leaves run()');
+        } catch (\RuntimeException $e) {
+            self::assertSame('unhandled', $e->getMessage());
+        }
+
+        self::assertFalse($loop->isRunning(), 'an exception does not leave the loop marked as running');
+    }
+
+    public function testMicrotasksQueuedByAFailingCallbackStillRun(): void
+    {
+        $loop = new LoopDriver();
+        $ran = [];
+        $loop->defer(static function () use ($loop, &$ran): never {
+            $loop->queue(static function () use (&$ran): void {
+                $ran[] = 'microtask';
+            });
+
             throw new \RuntimeException('boom');
         });
 
-        $this->loop->defer(fn() => $this->loop->stop());
-        $this->loop->run();
+        try {
+            $loop->run();
+        } catch (\RuntimeException) {
+        }
 
-        $this->assertSame('boom', $caught);
+        self::assertSame(['microtask'], $ran);
     }
 
-    public function testWithoutErrorHandlerExceptionPropagates(): void
+    public function testAMicrotaskThatThrowsLeavesTheRestQueued(): void
     {
-        $this->loop->defer(function (): void {
-            throw new \RuntimeException('no handler');
+        $loop = new LoopDriver();
+        $ran = [];
+        $loop->queue(static fn(): never => throw new \RuntimeException('first'));
+        $loop->queue(static function () use (&$ran): void {
+            $ran[] = 'second';
         });
 
-        $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage('no handler');
-        $this->loop->run();
+        try {
+            $loop->run();
+            self::fail('the first microtask throws');
+        } catch (\RuntimeException) {
+        }
+
+        self::assertSame([], $ran);
+        $loop->run();
+        self::assertSame(['second'], $ran);
     }
 
-    // ── Fiber Integration ───────────────────────────────────────────────
-
-    public function testGetSuspensionCreatesFreshInstances(): void
+    public function testMicrotasksQueuedByMicrotasksRunInTheSameDrain(): void
     {
-        $s1 = $this->loop->createSuspension();
-        $s2 = $this->loop->createSuspension();
-
-        $this->assertNotSame($s1, $s2);
-    }
-
-    // ── Observability ───────────────────────────────────────────────────
-
-    public function testAdapterNameIsNative(): void
-    {
-        $this->assertSame('native', $this->loop->adapterName);
-    }
-
-    public function testCallbackRegistryAccessible(): void
-    {
-        $this->loop->delay(1.0, fn() => null);
-        $this->loop->delay(2.0, fn() => null);
-
-        $registry = $this->loop->callbackRegistry;
-        $delayIds = $registry->idsByType(CallbackType::Delay);
-
-        $this->assertCount(2, $delayIds);
-    }
-
-    public function testObservabilityCounters(): void
-    {
-        $this->assertSame(0, $this->loop->activeTimerCount);
-        $this->assertSame(0, $this->loop->activeStreamCount);
-        $this->assertSame(0, $this->loop->activeSignalCount);
-    }
-
-    // ── Ordering ────────────────────────────────────────────────────────
-
-    public function testDeferExecutesBeforeTimers(): void
-    {
+        $loop = new LoopDriver();
         $order = [];
-
-        $this->loop->delay(0.0, function () use (&$order): void {
-            $order[] = 'timer';
+        $loop->defer(static function () use ($loop, &$order): void {
+            $loop->queue(static function () use ($loop, &$order): void {
+                $order[] = 'outer';
+                $loop->queue(static function () use (&$order): void {
+                    $order[] = 'inner';
+                });
+            });
+            $order[] = 'callback';
         });
 
-        $this->loop->defer(function () use (&$order): void {
-            $order[] = 'defer';
+        $loop->run();
+
+        self::assertSame(['callback', 'outer', 'inner'], $order);
+    }
+
+    public function testSuspensionsWaitOnThisLoopInMainAndInAFiber(): void
+    {
+        $loop = new LoopDriver();
+        $main = $loop->createSuspension();
+        $loop->delay(0.01, static fn() => $main->resume('main'));
+
+        self::assertSame('main', $main->suspend(), 'suspend() in {main} ran this loop');
+        self::assertNotSame($main, $loop->createSuspension(), 'a new suspension per call');
+
+        $got = [];
+        $fiber = new \Fiber(static function () use ($loop, &$got): void {
+            $suspension = $loop->createSuspension();
+            $loop->delay(0.01, static fn() => $suspension->resume('fiber'));
+            $got[] = $suspension->suspend();
+        });
+        $fiber->start();
+        $loop->run();
+
+        self::assertSame(['fiber'], $got);
+        self::assertTrue($fiber->isTerminated());
+    }
+
+    public function testRunIsNotReentrant(): void
+    {
+        $loop = new LoopDriver();
+        $caught = null;
+        $loop->defer(static function () use ($loop, &$caught): void {
+            try {
+                $loop->run();
+            } catch (LoopMisuseException $e) {
+                $caught = $e->getCode();
+            }
         });
 
-        $this->loop->delay(0.05, fn() => $this->loop->stop());
-        $this->loop->run();
+        $loop->run();
 
-        $this->assertSame('defer', $order[0] ?? null);
+        self::assertSame(2004, $caught);
+    }
+
+    public function testStopEndsRunAfterTheCurrentTick(): void
+    {
+        $loop = new LoopDriver();
+        $runs = 0;
+        $loop->repeat(0.001, static function () use ($loop, &$runs): void {
+            ++$runs;
+            $loop->stop();
+        });
+
+        $loop->run();
+        self::assertSame(1, $runs);
+
+        $loop->run(); // the repeat is still there: run() goes on
+        self::assertSame(2, $runs);
+    }
+
+    public function testCountsFollowTheWatchers(): void
+    {
+        $loop = new LoopDriver();
+        [$a] = $this->pair();
+
+        $timer = $loop->delay(10.0, static fn(): null => null);
+        $stream = $loop->onReadable($a, static fn(): null => null);
+
+        self::assertSame([1, 1, 0], [$loop->activeTimerCount, $loop->activeStreamCount, $loop->activeSignalCount]);
+
+        $loop->cancel($timer);
+        $loop->cancel($stream);
+        self::assertSame([0, 0], [$loop->activeTimerCount, $loop->activeStreamCount]);
+    }
+
+    /** @return array{resource, resource} */
+    private function pair(): array
+    {
+        $pair = stream_socket_pair(\STREAM_PF_UNIX, \STREAM_SOCK_STREAM, \STREAM_IPPROTO_IP);
+        self::assertIsArray($pair);
+        $this->open[] = $pair[0];
+        $this->open[] = $pair[1];
+
+        return [$pair[0], $pair[1]];
     }
 }

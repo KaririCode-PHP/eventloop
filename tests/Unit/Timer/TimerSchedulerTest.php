@@ -4,169 +4,194 @@ declare(strict_types=1);
 
 namespace KaririCode\EventLoop\Tests\Unit\Timer;
 
+use KaririCode\EventLoop\Exception\LoopMisuseException;
+use KaririCode\EventLoop\Timer\TimerEntry;
 use KaririCode\EventLoop\Timer\TimerScheduler;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(TimerScheduler::class)]
+#[CoversClass(TimerEntry::class)]
+#[CoversClass(LoopMisuseException::class)]
 final class TimerSchedulerTest extends TestCase
 {
-    private TimerScheduler $scheduler;
-
-    protected function setUp(): void
+    public function testATimerFiresOnceWhenDueAndIsForgotten(): void
     {
-        $this->scheduler = new TimerScheduler();
-    }
-
-    public function testEmptySchedulerHasNoTimers(): void
-    {
-        self::assertTrue($this->scheduler->isEmpty());
-        self::assertSame(0, $this->scheduler->count());
-    }
-
-    public function testAddTimerReturnsUniqueId(): void
-    {
-        $id1 = $this->scheduler->addTimer(1.0, static fn() => null);
-        $id2 = $this->scheduler->addTimer(1.0, static fn() => null);
-
-        self::assertStringStartsWith('tmr_', $id1);
-        self::assertStringStartsWith('tmr_', $id2);
-        self::assertNotSame($id1, $id2);
-        self::assertSame(2, $this->scheduler->count());
-    }
-
-    public function testOneShotTimerFiresOnce(): void
-    {
+        $timers = new TimerScheduler();
         $fired = 0;
-        $this->scheduler->addTimer(0.0, static function () use (&$fired): void {
+        $timers->addTimer(0.5, static function () use (&$fired): void {
             ++$fired;
         });
 
-        $now = TimerScheduler::now() + 0.01;
-        $this->scheduler->tick($now);
-
+        self::assertSame(0, $timers->tick(TimerScheduler::now()), 'not due yet');
+        self::assertSame(1, $timers->tick(TimerScheduler::now() + 1.0));
+        self::assertSame(0, $timers->tick(TimerScheduler::now() + 2.0));
         self::assertSame(1, $fired);
-        self::assertTrue($this->scheduler->isEmpty());
+        self::assertTrue($timers->isEmpty());
+        self::assertCount(0, $timers);
     }
 
-    public function testPeriodicTimerReschedules(): void
+    public function testAPeriodicTimerFiresAtMostOncePerTick(): void
     {
+        $timers = new TimerScheduler();
         $fired = 0;
-        $this->scheduler->addPeriodicTimer(0.0, static function () use (&$fired): void {
+        $timers->addPeriodicTimer(0.0, static function () use (&$fired): void {
             ++$fired;
         });
 
-        $now = TimerScheduler::now() + 0.01;
+        $timers->tick(TimerScheduler::now() + 1.0);
+        $timers->tick(TimerScheduler::now() + 2.0);
 
-        $this->scheduler->tick($now);
-        self::assertSame(1, $fired);
-        self::assertFalse($this->scheduler->isEmpty());
-
-        $this->scheduler->tick($now + 0.01);
-        self::assertSame(2, $fired);
-        self::assertFalse($this->scheduler->isEmpty());
+        self::assertSame(2, $fired, 'a 0 s interval cannot hold one tick');
+        self::assertCount(1, $timers);
     }
 
-    public function testCancelPreventsExecution(): void
+    public function testTimersFireInDueOrderThenInTheOrderTheyWereScheduled(): void
     {
-        $fired = false;
-        $id = $this->scheduler->addTimer(0.0, static function () use (&$fired): void {
-            $fired = true;
-        });
-
-        $this->scheduler->cancel($id);
-
-        $now = TimerScheduler::now() + 0.01;
-        $this->scheduler->tick($now);
-
-        self::assertFalse($fired);
-        self::assertTrue($this->scheduler->isEmpty());
-    }
-
-    public function testCancelPeriodicStopsRescheduling(): void
-    {
-        $fired = 0;
-        $id = $this->scheduler->addPeriodicTimer(0.0, static function () use (&$fired): void {
-            ++$fired;
-        });
-
-        $now = TimerScheduler::now() + 0.01;
-        $this->scheduler->tick($now);
-        self::assertSame(1, $fired);
-
-        $this->scheduler->cancel($id);
-        $this->scheduler->tick($now + 0.01);
-        self::assertSame(1, $fired);
-    }
-
-    public function testTimersFireInScheduledOrder(): void
-    {
+        $timers = new TimerScheduler();
         $order = [];
 
-        $this->scheduler->addTimer(0.02, static function () use (&$order): void {
-            $order[] = 'B';
+        foreach (['late' => 0.3, 'first' => 0.1, 'second' => 0.1, 'third' => 0.1, 'early' => 0.0] as $name => $delay) {
+            $timers->addTimer($delay, static function () use (&$order, $name): void {
+                $order[] = $name;
+            });
+        }
+
+        $timers->tick(TimerScheduler::now() + 1.0);
+
+        self::assertSame(['early', 'first', 'second', 'third', 'late'], $order);
+    }
+
+    public function testATimerFiresAtExactlyItsDueTime(): void
+    {
+        $timers = new TimerScheduler();
+        $timers->addTimer(0.5, static fn(): null => null);
+        $due = $timers->nextFireDelay(0.0); // seconds from 0: the due time itself
+        self::assertNotNull($due);
+
+        self::assertSame(0, $timers->tick($due - 1e-6), 'not yet');
+        self::assertSame(1, $timers->tick($due));
+    }
+
+    public function testPeriodicTimersRescheduledToTheSameTimeKeepTheirOrder(): void
+    {
+        $timers = new TimerScheduler();
+        $order = [];
+        $timers->addPeriodicTimer(1.0, static function () use (&$order): void {
+            $order[] = 'a';
         });
-        $this->scheduler->addTimer(0.01, static function () use (&$order): void {
-            $order[] = 'A';
+        $timers->addPeriodicTimer(1.0, static function () use (&$order): void {
+            $order[] = 'b';
         });
-        $this->scheduler->addTimer(0.03, static function () use (&$order): void {
-            $order[] = 'C';
-        });
+        $now = TimerScheduler::now() + 1.0;
 
-        $now = TimerScheduler::now() + 0.05;
-        $this->scheduler->tick($now);
+        $timers->tick($now);       // both due; both rescheduled to exactly $now + 1.0
+        $timers->tick($now + 1.0); // a tie, broken by the order they were rescheduled in
 
-        self::assertSame(['A', 'B', 'C'], $order);
+        self::assertSame(['a', 'b', 'a', 'b'], $order);
     }
 
-    public function testNextFireDelayReturnsCorrectDelay(): void
+    public function testACancelledTimerNeverFires(): void
     {
-        $now = TimerScheduler::now();
-        $this->scheduler->addTimer(1.0, static fn() => null);
-
-        $delay = $this->scheduler->nextFireDelay($now);
-
-        self::assertNotNull($delay);
-        self::assertGreaterThan(0.9, $delay);
-        self::assertLessThanOrEqual(1.1, $delay);
-    }
-
-    public function testNextFireDelayReturnsNullWhenEmpty(): void
-    {
-        self::assertNull($this->scheduler->nextFireDelay(TimerScheduler::now()));
-    }
-
-    public function testTickReturnsCountOfFiredTimers(): void
-    {
-        $this->scheduler->addTimer(0.0, static fn() => null);
-        $this->scheduler->addTimer(0.0, static fn() => null);
-        $this->scheduler->addTimer(100.0, static fn() => null);
-
-        $now = TimerScheduler::now() + 0.01;
-        $firedCount = $this->scheduler->tick($now);
-
-        self::assertSame(2, $firedCount);
-    }
-
-    public function testCancelNonExistentTimerIsNoOp(): void
-    {
-        $this->scheduler->cancel('tmr_nonexistent');
-
-        self::assertTrue($this->scheduler->isEmpty());
-    }
-
-    public function testTimerDoesNotFireBeforeScheduledTime(): void
-    {
+        $timers = new TimerScheduler();
         $fired = false;
-        $now = TimerScheduler::now();
-
-        $this->scheduler->addTimer(10.0, static function () use (&$fired): void {
+        $id = $timers->addTimer(0.0, static function () use (&$fired): void {
             $fired = true;
         });
 
-        $this->scheduler->tick($now + 5.0);
+        $timers->cancel($id);
+        $timers->cancel($id);
+        $timers->cancel('tmr_999');
 
+        self::assertSame(0, $timers->tick(TimerScheduler::now() + 1.0));
         self::assertFalse($fired);
-        self::assertSame(1, $this->scheduler->count());
+        self::assertNull($timers->nextFireDelay(TimerScheduler::now()), 'the cancelled entry is dropped from the top');
+    }
+
+    public function testAPeriodicTimerCanCancelItselfFromItsCallback(): void
+    {
+        $timers = new TimerScheduler();
+        $fired = 0;
+        $id = '';
+        $id = $timers->addPeriodicTimer(0.0, static function () use (&$fired, &$id, $timers): void {
+            ++$fired;
+            $timers->cancel($id);
+        });
+
+        $timers->tick(TimerScheduler::now() + 1.0);
+        $timers->tick(TimerScheduler::now() + 2.0);
+
+        self::assertSame(1, $fired);
+        self::assertTrue($timers->isEmpty());
+    }
+
+    public function testATimerAddedByACallbackWaitsForTheNextTick(): void
+    {
+        $timers = new TimerScheduler();
+        $fired = [];
+        $timers->addTimer(0.0, static function () use (&$fired, $timers): void {
+            $fired[] = 'outer';
+            $timers->addTimer(0.0, static function () use (&$fired): void {
+                $fired[] = 'inner';
+            });
+        });
+
+        $now = TimerScheduler::now();
+        $timers->tick($now);
+
+        self::assertSame(['outer'], $fired);
+        $timers->tick(TimerScheduler::now() + 0.001);
+        self::assertSame(['outer', 'inner'], $fired);
+    }
+
+    public function testTheNextDelayIsZeroForAnOverdueTimerAndNullWithoutTimers(): void
+    {
+        $timers = new TimerScheduler();
+        self::assertNull($timers->nextFireDelay(TimerScheduler::now()));
+
+        $timers->addTimer(10.0, static fn(): null => null);
+        $now = TimerScheduler::now();
+        $delay = $timers->nextFireDelay($now);
+
+        self::assertNotNull($delay);
+        self::assertGreaterThan(9.9, $delay);
+        self::assertLessThanOrEqual(10.0, $delay);
+        self::assertSame(0.0, $timers->nextFireDelay($now + 60.0));
+    }
+
+    public function testTheClockIsMonotonicSeconds(): void
+    {
+        $before = TimerScheduler::now();
+        usleep(10_000);
+        $after = TimerScheduler::now();
+
+        self::assertGreaterThan($before, $after);
+        self::assertLessThan(1.0, $after - $before);
+    }
+
+    /** @return iterable<string, array{float}> */
+    public static function invalidDelays(): iterable
+    {
+        yield 'negative' => [-0.001];
+        yield 'infinite' => [INF];
+        yield 'not a number' => [NAN];
+    }
+
+    #[DataProvider('invalidDelays')]
+    public function testADelayMustBeAFiniteNumberOfSecondsZeroOrMore(float $seconds): void
+    {
+        $timers = new TimerScheduler();
+
+        foreach ([$timers->addTimer(...), $timers->addPeriodicTimer(...)] as $add) {
+            try {
+                $add($seconds, static fn(): null => null);
+                self::fail('refused');
+            } catch (LoopMisuseException $e) {
+                self::assertSame(2100, $e->getCode());
+            }
+        }
+
+        self::assertTrue($timers->isEmpty());
     }
 }

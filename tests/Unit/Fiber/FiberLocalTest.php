@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace KaririCode\EventLoop\Tests\Unit\Fiber;
 
 use KaririCode\EventLoop\Fiber\FiberLocal;
+use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
+#[CoversClass(FiberLocal::class)]
 final class FiberLocalTest extends TestCase
 {
     public function testMainContextGetAndSet(): void
@@ -14,9 +16,9 @@ final class FiberLocalTest extends TestCase
         $local = new FiberLocal();
         $this->assertFalse($local->isInitialized());
 
-        $local->set('main-value');
+        $local->assign('main-value');
         $this->assertTrue($local->isInitialized());
-        $this->assertSame('main-value', $local->get());
+        $this->assertSame('main-value', $local->current());
     }
 
     public function testInitializerCalledOncePerContext(): void
@@ -26,8 +28,8 @@ final class FiberLocalTest extends TestCase
             return 'init-' . ++$callCount;
         });
 
-        $this->assertSame('init-1', $local->get());
-        $this->assertSame('init-1', $local->get(), 'Should not call initializer again');
+        $this->assertSame('init-1', $local->current());
+        $this->assertSame('init-1', $local->current(), 'Should not call initializer again');
         $this->assertSame(1, $callCount);
     }
 
@@ -35,19 +37,19 @@ final class FiberLocalTest extends TestCase
     {
         $local = new FiberLocal(fn() => 'default');
 
-        $local->set('main');
+        $local->assign('main');
 
         $fiberValue = null;
         $fiber = new \Fiber(function () use ($local, &$fiberValue): void {
-            $fiberValue = $local->get(); // should get 'default', not 'main'
-            $local->set('fiber');
+            $fiberValue = $local->current(); // should get 'default', not 'main'
+            $local->assign('fiber');
             \Fiber::suspend();
         });
 
         $fiber->start();
 
         $this->assertSame('default', $fiberValue, 'Fiber should get fresh initialized value');
-        $this->assertSame('main', $local->get(), 'Main should still have its own value');
+        $this->assertSame('main', $local->current(), 'Main should still have its own value');
     }
 
     public function testClearResetsContext(): void
@@ -57,13 +59,31 @@ final class FiberLocalTest extends TestCase
             return ++$callCount;
         });
 
-        $this->assertSame(1, $local->get());
+        $this->assertSame(1, $local->current());
         $this->assertTrue($local->isInitialized());
 
         $local->clear();
         $this->assertFalse($local->isInitialized());
 
-        $this->assertSame(2, $local->get(), 'Initializer should be called again after clear');
+        $this->assertSame(2, $local->current(), 'Initializer should be called again after clear');
+    }
+
+    public function testClearInsideAFiberForgetsOnlyThatFibersValue(): void
+    {
+        $local = new FiberLocal(static fn(): string => 'fresh');
+        $local->assign('main');
+        $seen = [];
+
+        $fiber = new \Fiber(static function () use ($local, &$seen): void {
+            $local->assign('fiber');
+            $local->clear();
+            $seen[] = $local->isInitialized();
+            $seen[] = $local->current();
+        });
+        $fiber->start();
+
+        self::assertSame([false, 'fresh'], $seen, 'cleared, then initialised again on access');
+        self::assertSame('main', $local->current(), '{main} keeps its value');
     }
 
     public function testMultipleFibersHaveIndependentValues(): void
@@ -72,15 +92,15 @@ final class FiberLocalTest extends TestCase
         $results = [];
 
         $fiber1 = new \Fiber(function () use ($local, &$results): void {
-            $local->set('fiber1');
+            $local->assign('fiber1');
             \Fiber::suspend();
-            $results['fiber1'] = $local->get();
+            $results['fiber1'] = $local->current();
         });
 
         $fiber2 = new \Fiber(function () use ($local, &$results): void {
-            $local->set('fiber2');
+            $local->assign('fiber2');
             \Fiber::suspend();
-            $results['fiber2'] = $local->get();
+            $results['fiber2'] = $local->current();
         });
 
         $fiber1->start();
@@ -95,7 +115,7 @@ final class FiberLocalTest extends TestCase
     public function testNullInitializerReturnsNull(): void
     {
         $local = new FiberLocal();
-        $this->assertNull($local->get());
+        $this->assertNull($local->current());
         $this->assertTrue($local->isInitialized());
     }
 
@@ -104,17 +124,19 @@ final class FiberLocalTest extends TestCase
         $local = new FiberLocal(fn() => 'val');
 
         $fiber = new \Fiber(function () use ($local): void {
-            $local->set('temp');
+            $local->assign('temp');
             \Fiber::suspend();
         });
 
         $fiber->start();
-        $this->assertSame('val', $local->get()); // main context
+        $this->assertSame('val', $local->current()); // main context
 
-        // Fiber goes out of scope — WeakMap should release it
+        // The fiber goes out of scope: the WeakMap drops its value
         unset($fiber);
+        gc_collect_cycles();
 
-        // No assertion needed — just verify no crash/leak
-        $this->assertTrue(true);
+        $values = (new \ReflectionProperty(FiberLocal::class, 'fiberValues'))->getValue($local);
+        self::assertInstanceOf(\WeakMap::class, $values);
+        self::assertCount(0, $values);
     }
 }

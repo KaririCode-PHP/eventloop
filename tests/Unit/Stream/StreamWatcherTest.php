@@ -10,169 +10,187 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(StreamWatcher::class)]
+#[CoversClass(InvalidStreamException::class)]
 final class StreamWatcherTest extends TestCase
 {
-    private StreamWatcher $watcher;
-
-    /** @var resource[] Streams to close in tearDown */
-    private array $streams = [];
-
-    protected function setUp(): void
-    {
-        $this->watcher = new StreamWatcher();
-    }
+    /** @var list<resource> */
+    private array $open = [];
 
     protected function tearDown(): void
     {
-        foreach ($this->streams as $stream) {
+        foreach ($this->open as $stream) {
             if (\is_resource($stream)) {
                 fclose($stream);
             }
         }
     }
 
-    public function testEmptyWatcherHasNoStreams(): void
+    public function testSeveralCallbacksCanWatchOneStream(): void
     {
-        self::assertFalse($this->watcher->hasStreams());
-        self::assertSame(0, $this->watcher->count());
-        self::assertSame([], $this->watcher->readStreams);
-        self::assertSame([], $this->watcher->writeStreams);
-    }
+        [$a] = $this->pair();
+        $watcher = new StreamWatcher();
+        $calls = [];
 
-    public function testAddReadStreamRegistersCallback(): void
-    {
-        $stream = $this->createStream();
-        $this->watcher->addRead($stream, static fn() => null);
-
-        self::assertTrue($this->watcher->hasStreams());
-        self::assertSame(1, $this->watcher->count());
-        self::assertCount(1, $this->watcher->readStreams);
-        self::assertSame([], $this->watcher->writeStreams);
-    }
-
-    public function testAddWriteStreamRegistersCallback(): void
-    {
-        $stream = $this->createStream();
-        $this->watcher->addWrite($stream, static fn() => null);
-
-        self::assertTrue($this->watcher->hasStreams());
-        self::assertSame(1, $this->watcher->count());
-        self::assertSame([], $this->watcher->readStreams);
-        self::assertCount(1, $this->watcher->writeStreams);
-    }
-
-    public function testRemoveReadStreamUnregisters(): void
-    {
-        $stream = $this->createStream();
-        $this->watcher->addRead($stream, static fn() => null);
-        $this->watcher->removeRead($stream);
-
-        self::assertFalse($this->watcher->hasStreams());
-        self::assertSame(0, $this->watcher->count());
-    }
-
-    public function testRemoveWriteStreamUnregisters(): void
-    {
-        $stream = $this->createStream();
-        $this->watcher->addWrite($stream, static fn() => null);
-        $this->watcher->removeWrite($stream);
-
-        self::assertFalse($this->watcher->hasStreams());
-    }
-
-    public function testDispatchInvokesReadCallbacks(): void
-    {
-        $stream = $this->createStream();
-        $dispatched = false;
-
-        $this->watcher->addRead($stream, static function () use (&$dispatched): void {
-            $dispatched = true;
+        $watcher->addRead($a, 'readable_1', static function ($stream) use (&$calls, $a): void {
+            $calls[] = ['first', $stream === $a];
+        });
+        $watcher->addRead($a, 'readable_2', static function () use (&$calls): void {
+            $calls[] = ['second', true];
         });
 
-        $count = $this->watcher->dispatch([$stream], []);
+        self::assertSame([(int) $a => $a], $watcher->readStreams, 'one entry per stream for select');
+        $watcher->dispatch([$a], []);
 
-        self::assertTrue($dispatched);
-        self::assertSame(1, $count);
+        self::assertSame([['first', true], ['second', true]], $calls);
+        self::assertCount(2, $watcher);
+        self::assertSame([], $watcher->closedKeys(), 'an open stream is not reported');
     }
 
-    public function testDispatchInvokesWriteCallbacks(): void
+    public function testEveryWatchedStreamGoesToSelectAndEveryWatcherIsCounted(): void
     {
-        $stream = $this->createStream();
-        $dispatched = false;
+        [$a, $b] = $this->pair();
+        $watcher = new StreamWatcher();
+        $watcher->addRead($a, 'readable_1', static fn(): null => null);
+        $watcher->addRead($b, 'readable_2', static fn(): null => null);
+        $watcher->addWrite($a, 'writable_3', static fn(): null => null);
 
-        $this->watcher->addWrite($stream, static function () use (&$dispatched): void {
-            $dispatched = true;
+        self::assertSame([(int) $a => $a, (int) $b => $b], $watcher->readStreams);
+        self::assertSame([(int) $a => $a], $watcher->writeStreams);
+        self::assertCount(3, $watcher);
+    }
+
+    public function testOnlyTheReadyDirectionRuns(): void
+    {
+        [$a, $b] = $this->pair();
+        $watcher = new StreamWatcher();
+        $calls = [];
+        $watcher->addRead($a, 'readable_1', static function () use (&$calls): void {
+            $calls[] = 'read a';
+        });
+        $watcher->addWrite($a, 'writable_2', static function () use (&$calls): void {
+            $calls[] = 'write a';
+        });
+        $watcher->addRead($b, 'readable_3', static function () use (&$calls): void {
+            $calls[] = 'read b';
         });
 
-        $count = $this->watcher->dispatch([], [$stream]);
+        $watcher->dispatch([], [$a]);
+        $watcher->dispatch([$b], []);
 
-        self::assertTrue($dispatched);
-        self::assertSame(1, $count);
+        self::assertSame(['write a', 'read b'], $calls);
+        self::assertSame([(int) $a => $a], $watcher->writeStreams);
     }
 
-    public function testDispatchIgnoresUnregisteredStreams(): void
+    public function testACallbackRemovedByAnEarlierOneDoesNotRun(): void
     {
-        $registered = $this->createStream();
-        $unregistered = $this->createStream();
-
-        $this->watcher->addRead($registered, static fn() => null);
-
-        $count = $this->watcher->dispatch([$unregistered], []);
-
-        self::assertSame(0, $count);
-    }
-
-    public function testInvalidStreamThrowsException(): void
-    {
-        $this->expectException(InvalidStreamException::class);
-
-        /** @phpstan-ignore-next-line intentional invalid argument */
-        $this->watcher->addRead('not-a-stream', static fn() => null);
-    }
-
-    public function testSameStreamCanBeReadAndWriteWatched(): void
-    {
-        $stream = $this->createStream();
-        $this->watcher->addRead($stream, static fn() => null);
-        $this->watcher->addWrite($stream, static fn() => null);
-
-        self::assertSame(2, $this->watcher->count());
-        self::assertCount(1, $this->watcher->readStreams);
-        self::assertCount(1, $this->watcher->writeStreams);
-    }
-
-    public function testReplaceCallbackOnSameStream(): void
-    {
-        $stream = $this->createStream();
-        $first = false;
-        $second = false;
-
-        $this->watcher->addRead($stream, static function () use (&$first): void {
-            $first = true;
+        [$a] = $this->pair();
+        $watcher = new StreamWatcher();
+        $calls = [];
+        $watcher->addRead($a, 'readable_1', static function () use (&$calls, $watcher): void {
+            $calls[] = 'first';
+            $watcher->remove('readable_2');
         });
-        $this->watcher->addRead($stream, static function () use (&$second): void {
-            $second = true;
+        $watcher->addRead($a, 'readable_2', static function () use (&$calls): void {
+            $calls[] = 'second';
         });
 
-        $this->watcher->dispatch([$stream], []);
+        $watcher->dispatch([$a], []);
 
-        // Second callback replaces first (same stream id)
-        self::assertFalse($first);
-        self::assertTrue($second);
-        self::assertSame(1, $this->watcher->count());
+        self::assertSame(['first'], $calls);
     }
 
-    // ── Helpers ──────────────────────────────────────────────────────────────
-
-    /**
-     * @return resource
-     */
-    private function createStream()
+    public function testAStreamClosedByAnEarlierCallbackIsSkippedThenReported(): void
     {
-        $stream = fopen('php://temp', 'r+');
-        self::assertIsResource($stream);
-        $this->streams[] = $stream;
+        [$a] = $this->pair();
+        $watcher = new StreamWatcher();
+        $calls = [];
+        $watcher->addRead($a, 'readable_1', static function (mixed $stream) use (&$calls): void {
+            self::assertIsResource($stream);
+            $calls[] = 'read';
+            fclose($stream);
+        });
+        $watcher->addWrite($a, 'writable_2', static function () use (&$calls): void {
+            $calls[] = 'write';
+        });
 
-        return $stream;
+        $watcher->dispatch([$a], [$a]);
+
+        self::assertSame(['read'], $calls);
+        self::assertSame(['readable_1', 'writable_2'], $watcher->closedKeys());
+        self::assertSame([], $watcher->readStreams, 'a closed stream is left out of select');
+        self::assertSame([], $watcher->writeStreams);
+    }
+
+    public function testAWriterWhoseStreamAnEarlierWriterClosedIsSkipped(): void
+    {
+        [$a] = $this->pair();
+        $watcher = new StreamWatcher();
+        $calls = [];
+        $watcher->addWrite($a, 'writable_1', static function (mixed $stream) use (&$calls): void {
+            self::assertIsResource($stream);
+            $calls[] = 'first';
+            fclose($stream);
+        });
+        $watcher->addWrite($a, 'writable_2', static function () use (&$calls): void {
+            $calls[] = 'second';
+        });
+
+        $watcher->dispatch([], [$a]);
+
+        self::assertSame(['first'], $calls);
+    }
+
+    public function testRemovingStopsAWatcherAndUnknownKeysAreIgnored(): void
+    {
+        [$a] = $this->pair();
+        $watcher = new StreamWatcher();
+        $watcher->addRead($a, 'readable_1', static fn(): null => null);
+        $watcher->addWrite($a, 'writable_2', static fn(): null => null);
+
+        $watcher->remove('readable_1');
+        $watcher->remove('readable_404');
+
+        self::assertSame([], $watcher->readStreams);
+        self::assertTrue($watcher->hasStreams());
+        $watcher->remove('writable_2');
+        self::assertFalse($watcher->hasStreams());
+        self::assertSame([], $watcher->closedKeys());
+    }
+
+    public function testOnlyOpenStreamResourcesAreAccepted(): void
+    {
+        [$a] = $this->pair();
+        fclose($a);
+        $watcher = new StreamWatcher();
+        $context = stream_context_create();
+
+        foreach (['not a resource', $a, $context] as $value) {
+            try {
+                $watcher->addRead($value, 'readable_1', static fn(): null => null);
+                self::fail('refused');
+            } catch (InvalidStreamException $e) {
+                self::assertSame(2200, $e->getCode());
+            }
+
+            try {
+                $watcher->addWrite($value, 'writable_2', static fn(): null => null);
+                self::fail('refused');
+            } catch (InvalidStreamException) {
+            }
+        }
+
+        self::assertFalse($watcher->hasStreams());
+    }
+
+    /** @return array{resource, resource} */
+    private function pair(): array
+    {
+        $pair = stream_socket_pair(\STREAM_PF_UNIX, \STREAM_SOCK_STREAM, \STREAM_IPPROTO_IP);
+        self::assertIsArray($pair);
+        [$a, $b] = $pair;
+        $this->open[] = $a;
+        $this->open[] = $b;
+
+        return [$a, $b];
     }
 }
