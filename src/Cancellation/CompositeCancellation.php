@@ -4,35 +4,39 @@ declare(strict_types=1);
 
 namespace KaririCode\EventLoop\Cancellation;
 
-use KaririCode\EventLoop\Exception\EventLoopException;
-use KaririCode\EventLoop\Exception\CancelledException;
+use KaririCode\EventLoop\Exception\LoopMisuseException;
 
 /**
- * Composite cancellation: triggers when ANY source token fires.
+ * One token cancelled as soon as any of its source tokens is, with that
+ * token's reason — "cancel on timeout or user abort or shutdown".
  *
- * Combines multiple CancellationTokens into a single token.
- * Useful for "cancel on timeout OR user abort OR signal":
+ * Preconditions: at least two tokens (LoopMisuseException 2450 otherwise).
+ * It subscribes to every source token: call dispose() when the operation
+ * ends, or a long-lived source (a shutdown token) keeps a listener for each
+ * composite ever built on it.
+ *
+ * Thread-safety: one composite per operation, on one loop.
+ *
+ * Side effects: subscribes to the source tokens; dispose() unsubscribes.
  *
  * Example:
  *
- *     use KaririCode\EventLoop\Cancellation\CancellationSource;
  *     use KaririCode\EventLoop\Cancellation\CompositeCancellation;
  *     use KaririCode\EventLoop\Cancellation\TimeoutCancellation;
  *
  *     $timeout = new TimeoutCancellation($loop, 30.0);
- *     $user = new CancellationSource();
- *     $combined = new CompositeCancellation($timeout->token, $user->token); // fires when either one does
+ *     $combined = new CompositeCancellation($timeout->token, $shutdown->token);
  *     try {
- *         $result = doWork($combined->token);
+ *         $result = $worker->run($combined->token);
  *     } finally {
+ *         $combined->dispose();
  *         $timeout->dispose();
  *     }
  *
- * Neither Revolt nor ReactPHP provide this at the event loop layer.
- * Amp has it for Futures only; KaririCode makes it a general-purpose
- * primitive usable with any async operation.
+ * References: ADR-004 (Cooperative Cancellation System); ADR-008
+ * (Exceptions and the EL Code Block).
  *
- * References: ADR-004 (Cooperative Cancellation System).
+ * @see https://learn.microsoft.com/en-us/dotnet/standard/threading/cancellation-in-managed-threads
  *
  * @since 4.0.0
  */
@@ -40,25 +44,29 @@ final class CompositeCancellation
 {
     public readonly CancellationToken $token;
 
+    /** @var list<array{CancellationToken, int}> Source token and subscription */
+    private array $subscriptions = [];
+
     public function __construct(CancellationToken ...$tokens)
     {
         if (\count($tokens) < 2) {
-            throw EventLoopException::invalidComposite(\count($tokens));
+            throw LoopMisuseException::compositeTooSmall(\count($tokens));
         }
 
         $this->token = new CancellationToken();
 
-        foreach ($tokens as $sourceToken) {
-            if ($sourceToken->isCancelled()) {
-                $this->token->trigger(CancelledException::cancelled('Pre-cancelled source token.'));
-
-                return;
-            }
-
-            $sourceToken->onCancel(function (CancelledException $reason): void {
-                $this->token->trigger($reason);
-            });
+        foreach ($tokens as $source) {
+            $this->subscriptions[] = [$source, $source->onCancel($this->token->trigger(...))];
         }
     }
 
+    /** Stop watching the source tokens. */
+    public function dispose(): void
+    {
+        foreach ($this->subscriptions as [$source, $subscription]) {
+            $source->unsubscribe($subscription);
+        }
+
+        $this->subscriptions = [];
+    }
 }

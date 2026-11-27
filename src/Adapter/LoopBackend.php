@@ -4,33 +4,37 @@ declare(strict_types=1);
 
 namespace KaririCode\EventLoop\Adapter;
 
+use KaririCode\EventLoop\Contract\LoopAdapter;
 use KaririCode\EventLoop\Signal\SignalWatcher;
 use KaririCode\EventLoop\Stream\StreamWatcher;
 use KaririCode\EventLoop\Timer\TimerScheduler;
-use KaririCode\EventLoop\Contract\LoopAdapter;
 
 /**
- * An adapter together with the timer scheduler and watchers it was built with.
+ * An adapter together with the timer scheduler and watchers it dispatches
+ * through, handed to LoopDriver as one value: the loop registers callbacks
+ * on these watchers and the adapter must drive the very same instances.
+ * native() builds a matched set (the Parameter Object of LoopDriver's
+ * constructor, Spec V4.3.3 §13).
  *
- * An adapter keeps references to its own scheduler and watchers, and the loop
- * must drive those same instances. Passing them as one value makes a
- * mismatched set impossible (Spec V4.3.3 §6) and is the Parameter Object of
- * LoopDriver's constructor (§13).
+ * Preconditions: the adapter was built with these timers, streams and
+ * signals; a set assembled by hand must keep that true, or callbacks are
+ * registered where the adapter never looks.
+ *
+ * Thread-safety: immutable; the watchers it holds belong to one loop.
+ *
+ * Side effects: none.
  *
  * Example:
  *
  *     use KaririCode\EventLoop\Adapter\LoopBackend;
- *     use KaririCode\EventLoop\Adapter\NativeAdapter;
  *     use KaririCode\EventLoop\LoopDriver;
- *     use KaririCode\EventLoop\Signal\SignalWatcher;
- *     use KaririCode\EventLoop\Stream\StreamWatcher;
- *     use KaririCode\EventLoop\Timer\TimerScheduler;
  *
- *     // An adapter must drive the very watchers the loop registers callbacks on
- *     $timers = new TimerScheduler();
- *     $streams = new StreamWatcher();
- *     $signals = new SignalWatcher();
- *     $loop = new LoopDriver(new LoopBackend(new NativeAdapter($timers, $streams, $signals), $timers, $streams, $signals));
+ *     $loop = new LoopDriver(LoopBackend::native()); // what new LoopDriver() does
+ *
+ * References: ADR-001 (Composition-Based Loop Architecture); ADR-010 (The
+ * Native Adapter Only).
+ *
+ * @see https://refactoring.guru/introduce-parameter-object
  *
  * @since 4.2.0
  */
@@ -42,4 +46,14 @@ final readonly class LoopBackend
         public StreamWatcher $streams,
         public SignalWatcher $signals,
     ) {}
+
+    /** NativeAdapter on stream_select, with new watchers. */
+    public static function native(): self
+    {
+        $timers = new TimerScheduler();
+        $streams = new StreamWatcher();
+        $signals = new SignalWatcher();
+
+        return new self(new NativeAdapter($timers, $streams, $signals), $timers, $streams, $signals);
+    }
 }

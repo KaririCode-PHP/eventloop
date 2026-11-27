@@ -4,60 +4,58 @@ declare(strict_types=1);
 
 namespace KaririCode\EventLoop\Timer;
 
+use KaririCode\EventLoop\Exception\LoopMisuseException;
+
 /**
- * Min-heap timer scheduler.
+ * The timers of a loop in a min-heap by due time: tick() fires those that
+ * are due, in due order and, for the same due time, in the order they were
+ * scheduled; a periodic timer is put back at most once per tick, so a 0 s
+ * interval cannot hold the loop in one tick. Time is hrtime(), which does
+ * not follow wall-clock steps.
  *
- * Stores timers ordered by their next fire time using SplPriorityQueue
- * with negated priorities (SplPriorityQueue is a max-heap; negating
- * the timestamp converts it to min-heap behavior).
+ * Preconditions: delays and intervals are finite and 0 or more
+ * (LoopMisuseException 2100 otherwise). cancel() is lazy: the entry stays
+ * in the heap until it comes up, so a cancelled long timer holds its memory
+ * until its due time.
  *
- * Complexity:
- *   schedule:  O(log n)
- *   cancel:    O(1) amortized (lazy deletion via cancelled set)
- *   nextFire:  O(1)
- *   tick:      O(k log n) where k = expired timers
+ * Thread-safety: mutable state of one loop, used from its thread.
  *
- * Preconditions: times are in seconds on the monotonic clock of
- * TimerScheduler::now(); tick($now) runs every timer due by $now and
- * reschedules periodic ones, and a cancelled id is skipped when its turn
- * comes.
- *
- * Thread-safety: one scheduler per loop.
- *
- * References: ADR-001 (Composition-Based Loop Architecture); ADR-002
- * (Unified Callback Registry).
+ * Side effects: tick() runs callbacks.
  *
  * Example:
  *
  *     use KaririCode\EventLoop\Timer\TimerScheduler;
  *
  *     $timers = new TimerScheduler();
- *     $id = $timers->addTimer(0.5, static fn () => print "fired\n");
- *     $timers->tick(TimerScheduler::now() + 1.0); // runs every timer due by then
+ *     $timers->addTimer(0.25, static fn () => print "fired\n");
+ *     $timers->tick(TimerScheduler::now() + 0.3); // fires it
+ *
+ * References: ADR-001 (Composition-Based Loop Architecture); PHP manual,
+ * hrtime().
+ *
+ * @see https://www.php.net/manual/en/class.splpriorityqueue.php
  *
  * @since 4.0.0
  */
 final class TimerScheduler implements \Countable
 {
-    /** @var \SplPriorityQueue<int, TimerEntry> */
+    /** @var \SplPriorityQueue<array{int, int}, TimerEntry> */
     private \SplPriorityQueue $queue;
 
-    /** @var array<string, TimerEntry> Active timers keyed by id. */
+    /** @var array<string, TimerEntry> The current entry of each live timer */
     private array $timers = [];
-
-    /** @var array<string, true> Cancelled timer ids (lazy deletion). */
-    private array $cancelled = [];
 
     private int $idCounter = 0;
 
+    private int $sequence = 0;
+
     public function __construct()
     {
-        $this->queue = new \SplPriorityQueue();
-        $this->queue->setExtractFlags(\SplPriorityQueue::EXTR_DATA);
+        $this->queue = new \SplPriorityQueue(); // extracts the data, the default
     }
 
     /**
-     * Schedule a one-shot timer.
+     * @param callable(): mixed $callback
      */
     public function addTimer(float $seconds, callable $callback): string
     {
@@ -65,96 +63,63 @@ final class TimerScheduler implements \Countable
     }
 
     /**
-     * Schedule a periodic timer.
+     * @param callable(): mixed $callback
      */
     public function addPeriodicTimer(float $interval, callable $callback): string
     {
         return $this->schedule($interval, $callback, periodic: true);
     }
 
-    /**
-     * Cancel a timer by id (lazy — removed on next tick).
-     */
+    /** Cancel a timer; an unknown or fired id is ignored. */
     public function cancel(string $timerId): void
     {
-        if (isset($this->timers[$timerId])) {
-            unset($this->timers[$timerId]);
-            $this->cancelled[$timerId] = true;
-        }
+        unset($this->timers[$timerId]);
     }
 
     /**
-     * Fire all expired timers and reschedule periodic ones.
+     * Fire every timer due at $now.
      *
      * @return int Number of timers fired
      */
     public function tick(float $now): int
     {
         $fired = 0;
-        $rescheduled = [];
+        $again = [];
 
-        while (!$this->queue->isEmpty()) {
-            /** @var TimerEntry $entry */
-            $entry = $this->queue->top();
-
-            if ($entry->nextFireTime > $now) {
-                break;
-            }
-
+        while (($entry = $this->nextLive()) !== null && $entry->nextFireTime <= $now) {
             $this->queue->extract();
 
-            // Lazy deletion: skip cancelled timers
-            if (isset($this->cancelled[$entry->id])) {
-                unset($this->cancelled[$entry->id]);
-
-                continue;
-            }
-
-            // Timer might have been cancelled between enqueue and now
-            if (!isset($this->timers[$entry->id])) {
-                continue;
+            if ($entry->periodic) {
+                $next = $entry->reschedule($now, ++$this->sequence);
+                $this->timers[$entry->id] = $next;
+                $again[] = $next;
+            } else {
+                unset($this->timers[$entry->id]);
             }
 
             ($entry->callback)();
             ++$fired;
-
-            if ($entry->periodic && $this->isScheduled($entry->id)) { // the callback may have cancelled it
-                $next = $entry->reschedule($now);
-                $this->timers[$entry->id] = $next;
-                // Re-enqueue after this tick: a periodic timer fires at most once
-                // per tick, so a zero/small interval cannot spin this loop forever.
-                $rescheduled[] = $next;
-            } else {
-                unset($this->timers[$entry->id]);
-            }
         }
 
-        foreach ($rescheduled as $next) {
-            $this->enqueue($next);
+        foreach ($again as $next) {
+            // The callback may have cancelled its own timer
+            if (($this->timers[$next->id] ?? null) === $next) {
+                $this->enqueue($next);
+            }
         }
 
         return $fired;
     }
 
     /**
-     * Seconds until the next timer fires, or null if no timers.
+     * Seconds until the next timer is due, 0 when one is overdue, or null
+     * when none is scheduled.
      */
     public function nextFireDelay(float $now): ?float
     {
-        // Skip cancelled entries at the top
-        while (!$this->queue->isEmpty()) {
-            /** @var TimerEntry $top */
-            $top = $this->queue->top();
+        $entry = $this->nextLive();
 
-            if (!isset($this->cancelled[$top->id]) && isset($this->timers[$top->id])) {
-                return max(0.0, $top->nextFireTime - $now);
-            }
-
-            $this->queue->extract();
-            unset($this->cancelled[$top->id]);
-        }
-
-        return null;
+        return $entry === null ? null : max(0.0, $entry->nextFireTime - $now);
     }
 
     #[\Override]
@@ -168,45 +133,49 @@ final class TimerScheduler implements \Countable
         return $this->timers === [];
     }
 
+    /** Seconds on the monotonic clock. */
+    public static function now(): float
+    {
+        return (float) hrtime(true) / 1e9;
+    }
+
     // ── Internal ─────────────────────────────────────────────────────────
 
+    /** @param callable(): mixed $callback */
     private function schedule(float $seconds, callable $callback, bool $periodic): string
     {
+        if (!is_finite($seconds) || $seconds < 0.0) {
+            throw LoopMisuseException::invalidDelay();
+        }
+
         $id = 'tmr_' . ++$this->idCounter;
-        $now = self::now();
-
-        $entry = new TimerEntry(
-            id: $id,
-            interval: $seconds,
-            periodic: $periodic,
-            callback: $callback(...),
-            scheduledAt: $now,
-        );
-
+        $entry = new TimerEntry($id, $seconds, $periodic, $callback(...), self::now(), ++$this->sequence);
         $this->timers[$id] = $entry;
         $this->enqueue($entry);
 
         return $id;
     }
 
+    /** The earliest entry still live, after dropping cancelled and replaced ones from the top. */
+    private function nextLive(): ?TimerEntry
+    {
+        while (!$this->queue->isEmpty()) {
+            /** @var TimerEntry $top */
+            $top = $this->queue->top();
+
+            if (($this->timers[$top->id] ?? null) === $top) {
+                return $top;
+            }
+
+            $this->queue->extract();
+        }
+
+        return null;
+    }
+
     private function enqueue(TimerEntry $entry): void
     {
-        // Negate priority to convert max-heap → min-heap
-        $this->queue->insert($entry, -(int) ($entry->nextFireTime * 1_000_000));
-    }
-
-    private function isScheduled(string $timerId): bool
-    {
-        return isset($this->timers[$timerId]);
-    }
-
-    /**
-     * Seconds on the monotonic clock. Timers measure intervals, so they must
-     * not follow wall-clock adjustments: an NTP step backwards would hold
-     * every timer, one forwards would fire them all at once.
-     */
-    public static function now(): float
-    {
-        return hrtime(true) / 1_000_000_000;
+        // A max-heap: the earliest time, then the earliest sequence, has the highest priority
+        $this->queue->insert($entry, [-(int) round($entry->nextFireTime * 1e6), -$entry->sequence]);
     }
 }

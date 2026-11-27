@@ -5,68 +5,52 @@ declare(strict_types=1);
 namespace KaririCode\EventLoop\Contract;
 
 /**
- * Service-provider interface for loop backends.
+ * The service provider interface between LoopDriver and an I/O backend: one
+ * tick runs the deferred callbacks, the due timers and the pending signals,
+ * then waits for stream readiness no longer than allowed. NativeAdapter
+ * (stream_select) is the one shipped; an extension-based backend implements
+ * this interface over the same timer, stream and signal watchers
+ * (LoopBackend).
  *
- * Each adapter wraps a platform-specific I/O multiplexer
- * (stream_select, Swoole Event, Revolt). The LoopDriver
- * delegates all low-level operations to the active adapter.
+ * Preconditions: the adapter dispatches through the watchers it was built
+ * with and never decides when the loop ends — LoopDriver does, from its
+ * callback registry. tick() returns within $maxWait seconds, earlier when a
+ * stream is ready, a timer is due, a signal arrives or deferred work is
+ * queued.
  *
- * Preconditions: tick() waits at most $timeout seconds and runs only what
- * became ready; enqueueTick() callbacks run on the next tick. An adapter
- * receives the scheduler and watchers it drives at construction —
- * LoopBackend keeps that set together.
+ * Thread-safety: one adapter per loop, driven from the loop's thread.
  *
- * Thread-safety: an adapter drives one loop in one process.
- *
- * Side effects: tick() waits for I/O, timers or signals for up to the
- * timeout and runs what became ready; enqueueTick() schedules a callback for
- * the next tick.
- *
- * References: ADR-001 (Composition-Based Loop Architecture).
+ * Side effects: tick() runs callbacks and blocks the process while it
+ * waits; enqueueTick() stores a callback for the next tick.
  *
  * Example:
  *
- *     use KaririCode\EventLoop\Adapter\LoopBackend;
- *     use KaririCode\EventLoop\LoopDriver;
+ *     $backend = LoopBackend::native();
+ *     $backend->adapter->enqueueTick(static fn () => print "next tick\n");
+ *     $backend->adapter->tick(0.05); // runs it, then waits up to 50 ms for I/O
  *
- *     // An adapter is plugged in together with the watchers it drives
- *     $loop = new LoopDriver(new LoopBackend($adapter, $timers, $streams, $signals));
- *     printf("loop on %s, coroutines: %s\n", $adapter->name, $adapter->supportsCoroutines() ? 'yes' : 'no');
+ * References: ADR-001 (Composition-Based Loop Architecture); ADR-010 (The
+ * Native Adapter Only).
+ *
+ * @see https://www.php.net/manual/en/function.stream-select.php
  *
  * @since 4.0.0
  */
 interface LoopAdapter
 {
+    /** Short lowercase name, such as "native". */
     public string $name { get; }
 
     /**
-     * Whether this adapter can run in the current environment.
+     * Run one tick: deferred callbacks, due timers, pending signals, then
+     * wait for streams at most $maxWait seconds.
      */
-    public function isAvailable(): bool;
+    public function tick(float $maxWait): void;
 
     /**
-     * Execute one tick of the event loop.
+     * Run $callback on the next tick, before the wait for I/O.
      *
-     * Processes future-tick queue, polls for I/O, fires expired
-     * timers, and dispatches pending signals. Returns false when
-     * no watchers remain (loop should stop).
-     *
-     * @param float $timeout Maximum blocking time in seconds for I/O poll
-     *
-     * @return bool False when the loop should terminate
-     */
-    public function tick(float $timeout): bool;
-
-    /**
-     * Whether the adapter supports coroutine-based concurrency.
-     */
-    public function supportsCoroutines(): bool;
-
-    /**
-     * Enqueue a callback for execution on the next tick.
-     *
-     * Future-tick callbacks execute before I/O polling,
-     * guaranteeing ordering within a single tick.
+     * @param callable(): mixed $callback
      */
     public function enqueueTick(callable $callback): void;
 }

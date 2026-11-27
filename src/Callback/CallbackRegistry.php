@@ -4,169 +4,121 @@ declare(strict_types=1);
 
 namespace KaririCode\EventLoop\Callback;
 
-use KaririCode\EventLoop\Exception\InvalidCallbackException;
+use KaririCode\EventLoop\Exception\UnknownCallbackException;
 
 /**
- * Centralized registry for all event loop watchers.
+ * Every callback a loop holds, under one id scheme ("delay_7",
+ * "readable_8"), with its enabled and referenced flags, so one set of
+ * operations — cancel, disable, enable, reference, unreference — serves
+ * timers, streams, signals and deferred callbacks alike. It counts the
+ * entries that are both enabled and referenced, which is how LoopDriver
+ * decides that run() is done.
  *
- * Every watcher (timer, stream, signal, defer, microtask) receives
- * a unique string identifier and is tracked here. Supports:
- *   - enable/disable (pause without removal)
- *   - reference/unreference (unreferenced callbacks don't keep the loop alive)
- *   - cancel (permanent removal)
- *   - type-safe lookup by CallbackType
+ * Preconditions: ids are unique within one registry; get(), enable(),
+ * disable(), reference() and unreference() throw UnknownCallbackException
+ * (2050) for an unknown id, remove() ignores one.
  *
- * This is the core primitive that neither ReactPHP nor Revolt
- * expose as a first-class composable object — they embed it
- * inside the driver. Extracting it enables testing, decoration,
- * and cross-adapter portability.
+ * Thread-safety: one registry per loop, used from its thread.
  *
- * Preconditions: ids are unique within one registry; enable(), disable(),
- * reference() and unreference() throw InvalidCallbackException (NotFound)
- * for an unknown id, while cancel() of an unknown or already cancelled id
- * does nothing.
+ * Side effects: none beyond its own entries.
  *
- * Thread-safety: one registry per loop.
+ * Example:
+ *
+ *     use KaririCode\EventLoop\Callback\CallbackRegistry;
+ *     use KaririCode\EventLoop\Callback\CallbackType;
+ *
+ *     $registry = new CallbackRegistry();
+ *     $entry = $registry->register(CallbackType::Repeat, static fn () => null);
+ *     $registry->unreference($entry->id);
+ *     $registry->hasActiveWork();   // false: an unreferenced callback does not keep the loop alive
  *
  * References: ADR-001 (Composition-Based Loop Architecture); ADR-002
  * (Unified Callback Registry).
  *
- * Example:
+ * @internal LoopDriver's bookkeeping; outside the semantic-versioning promise.
  *
- *     $registry = $loop->callbackRegistry;
- *     printf("%d callbacks registered\n", count($registry));
- *     $registry->disable($callbackId); // the loop skips it until enable()
+ * @see https://github.com/revoltphp/event-loop
  *
  * @since 4.0.0
  */
 final class CallbackRegistry implements \Countable
 {
     /** @var array<string, CallbackEntry> */
-    public private(set) array $callbacks = [];
+    private array $entries = [];
 
     private int $idCounter = 0;
 
-    /**
-     * Register a new callback entry.
-     *
-     * @param resource|string|int|float|null $value stream, timer ID (delay/repeat) or signal number
-     */
-    public function register(CallbackType $type, callable $callback, mixed $value = null): CallbackEntry
+    /** Entries that are enabled and referenced. */
+    private int $active = 0;
+
+    public function register(CallbackType $type, callable $callback): CallbackEntry
     {
         $id = $type->value . '_' . ++$this->idCounter;
-
-        $entry = new CallbackEntry(
-            id: $id,
-            type: $type,
-            callback: $callback(...),
-            value: $value,
-        );
-
-        $this->callbacks[$id] = $entry;
+        $entry = new CallbackEntry($id, $type, $callback(...));
+        $this->entries[$id] = $entry;
+        ++$this->active;
 
         return $entry;
     }
 
-    /**
-     * Permanently remove a callback.
-     */
-    public function cancel(string $callbackId): void
+    /** Remove an entry for good; an unknown id is ignored. */
+    public function remove(string $callbackId): void
     {
-        unset($this->callbacks[$callbackId]);
+        if (isset($this->entries[$callbackId])) {
+            $this->active -= $this->entries[$callbackId]->isActive() ? 1 : 0;
+            unset($this->entries[$callbackId]);
+        }
     }
 
-    /**
-     * Temporarily disable a callback (it remains registered).
-     */
-    public function disable(string $callbackId): void
-    {
-        $this->get($callbackId)->enabled = false;
-    }
-
-    /**
-     * Re-enable a previously disabled callback.
-     */
     public function enable(string $callbackId): void
     {
-        $this->get($callbackId)->enabled = true;
+        $this->change($callbackId, static fn(CallbackEntry $entry) => $entry->switchEnabled(true));
     }
 
-    /**
-     * Mark a callback as unreferenced (doesn't keep loop alive).
-     */
-    public function unreference(string $callbackId): void
+    public function disable(string $callbackId): void
     {
-        $this->get($callbackId)->referenced = false;
+        $this->change($callbackId, static fn(CallbackEntry $entry) => $entry->switchEnabled(false));
     }
 
-    /**
-     * Mark a callback as referenced (keeps loop alive).
-     */
     public function reference(string $callbackId): void
     {
-        $this->get($callbackId)->referenced = true;
+        $this->change($callbackId, static fn(CallbackEntry $entry) => $entry->switchReferenced(true));
     }
 
-    public function isEnabled(string $callbackId): bool
+    public function unreference(string $callbackId): void
     {
-        return $this->has($callbackId) && $this->callbacks[$callbackId]->enabled;
-    }
-
-    public function isReferenced(string $callbackId): bool
-    {
-        return $this->has($callbackId) && $this->callbacks[$callbackId]->referenced;
+        $this->change($callbackId, static fn(CallbackEntry $entry) => $entry->switchReferenced(false));
     }
 
     public function has(string $callbackId): bool
     {
-        return isset($this->callbacks[$callbackId]);
+        return isset($this->entries[$callbackId]);
     }
 
     public function get(string $callbackId): CallbackEntry
     {
-        return $this->callbacks[$callbackId]
-            ?? throw InvalidCallbackException::notFound($callbackId);
+        return $this->entries[$callbackId] ?? throw UnknownCallbackException::notRegistered($callbackId);
     }
 
-    /**
-     * All callback IDs of a given type.
-     *
-     * @return list<string>
-     */
-    public function idsByType(CallbackType $type): array
-    {
-        $ids = [];
-
-        foreach ($this->callbacks as $id => $entry) {
-            if ($entry->type === $type) {
-                $ids[] = $id;
-            }
-        }
-
-        return $ids;
-    }
-
-    /**
-     * Whether any referenced + enabled callbacks exist.
-     */
+    /** Whether any entry is both enabled and referenced. */
     public function hasActiveWork(): bool
     {
-        foreach ($this->callbacks as $entry) {
-            if ($entry->enabled && $entry->referenced) {
-                return true;
-            }
-        }
-
-        return false;
+        return $this->active > 0;
     }
 
-    /**
-     * Count of all registered callbacks (regardless of state).
-     */
+    /** Every entry, whatever its flags. */
     #[\Override]
     public function count(): int
     {
-        return \count($this->callbacks);
+        return \count($this->entries);
     }
 
+    /** @param \Closure(CallbackEntry): void $change */
+    private function change(string $callbackId, \Closure $change): void
+    {
+        $entry = $this->get($callbackId);
+        $wasActive = $entry->isActive();
+        $change($entry);
+        $this->active += ($entry->isActive() ? 1 : 0) - ($wasActive ? 1 : 0);
+    }
 }

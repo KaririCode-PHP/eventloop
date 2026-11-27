@@ -5,39 +5,58 @@ declare(strict_types=1);
 namespace KaririCode\EventLoop\Callback;
 
 /**
- * Unified watcher descriptor for all event loop callback types.
+ * One registered callback: its id, what triggers it, the callable and
+ * whether it is enabled and referenced. The registry changes the two flags,
+ * so it can count the callbacks that keep the loop alive; what a callback
+ * watches (its time, stream or signal) stays with LoopDriver.
  *
- * Every registered watcher (timer, stream, signal, defer) is wrapped
- * in a CallbackEntry. The CallbackRegistry manages these entries,
- * supporting enable/disable and reference/unreference operations
- * with O(1) lookup by string identifier.
- *
- * Preconditions: a record the registry owns: enabled and referenced change
- * only through the loop's enable()/disable() and reference()/unreference();
- * read it, and drop it once the callback is cancelled.
+ * Preconditions: built by CallbackRegistry::register(); the flags change
+ * only through the registry (the mutators are internal).
  *
  * Thread-safety: belongs to one loop's registry.
  *
- * References: ADR-002 (Unified Callback Registry).
+ * Side effects: the internal mutators change the flags.
  *
  * Example:
  *
- *     foreach ($loop->callbackRegistry->callbacks as $entry) {
- *         printf("%s %s %s\n", $entry->id, $entry->type->name, $entry->enabled ? 'enabled' : 'disabled');
- *     }
+ *     $entry = $registry->get($callbackId);
+ *     [$entry->type, $entry->enabled, $entry->referenced];   // [CallbackType::Repeat, true, false]
+ *
+ * References: ADR-002 (Unified Callback Registry).
+ *
+ * @internal LoopDriver's bookkeeping; outside the semantic-versioning promise.
+ *
+ * @see https://wiki.php.net/rfc/asymmetric-visibility-v2
  *
  * @since 4.0.0
  */
 final class CallbackEntry
 {
-    public bool $enabled = true;
-    public bool $referenced = true;
+    public private(set) bool $enabled = true;
+
+    public private(set) bool $referenced = true;
 
     public function __construct(
         public readonly string $id,
         public readonly CallbackType $type,
         public readonly \Closure $callback,
-        /** @var resource|string|int|float|null Context: stream resource, timer ID (delay/repeat), signal number */
-        public readonly mixed $value = null,
     ) {}
+
+    /** @internal Through CallbackRegistry only. */
+    public function switchEnabled(bool $enabled): void
+    {
+        $this->enabled = $enabled;
+    }
+
+    /** @internal Through CallbackRegistry only. */
+    public function switchReferenced(bool $referenced): void
+    {
+        $this->referenced = $referenced;
+    }
+
+    /** Whether the entry keeps the loop alive. */
+    public function isActive(): bool
+    {
+        return $this->enabled && $this->referenced;
+    }
 }

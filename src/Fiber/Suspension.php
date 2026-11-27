@@ -4,37 +4,38 @@ declare(strict_types=1);
 
 namespace KaririCode\EventLoop\Fiber;
 
-use KaririCode\EventLoop\Exception\EventLoopException;
+use KaririCode\EventLoop\Exception\LoopMisuseException;
 
 /**
- * Fiber-based suspension point for synchronous-style async code.
+ * One wait for one result, written as straight-line code: suspend() parks
+ * the current fiber — or, in {main}, runs the loop — until resume() or
+ * throw() settles the suspension, then returns the value or throws the
+ * exception. A suspension settled before suspend() is called returns at
+ * once.
  *
- * This is the critical primitive that bridges callback-based event
- * loops with PHP's Fiber-based cooperative multitasking. It allows
- * code to suspend the current execution context (fiber or {main})
- * and resume it later when an event occurs.
- *
- * Usage:
- *   $suspension = $loop->createSuspension();
- *   $loop->delay(1.0, fn() => $suspension->resume('done'));
- *   $result = $suspension->suspend(); // blocks here, loop runs
- *   echo $result; // 'done'
- *
- * Neither ReactPHP nor Revolt expose Suspension as a standalone
- * composable object with built-in timeout support. KaririCode does.
- *
- * Preconditions: one suspend() per resume() or throw(): resuming twice
- * throws LoopMisuseException (2002). Inside a fiber, suspend() suspends it;
- * outside any fiber it runs the loop until the suspension is resumed. Create
- * a suspension per wait.
+ * Preconditions: one suspension per wait: settling it twice, or suspending
+ * it again, throws LoopMisuseException (2000, 2001). In {main}, suspend()
+ * runs the loop, so it must not be called from a loop callback (2002), and
+ * the loop must not run out of work before the suspension is settled
+ * (2003); inside a fiber, the fiber is parked and the caller's loop goes
+ * on.
  *
  * Thread-safety: bound to the fiber that suspends and to its loop.
  *
- * Side effects: suspend() suspends the current fiber — or runs the loop when
- * called outside one — until resume() or throw() settles it.
+ * Side effects: suspend() parks the current fiber or runs the loop; resume()
+ * and throw() continue the parked fiber at once, or stop the loop that
+ * {main} is waiting in.
+ *
+ * Example:
+ *
+ *     $suspension = $loop->createSuspension();
+ *     $loop->delay(1.0, static fn () => $suspension->resume('done'));
+ *     $result = $suspension->suspend(); // runs the loop until resume(): 'done'
  *
  * References: ADR-003 (Fiber-Based Suspension API); ADR-004 (Cooperative
- * Cancellation System).
+ * Cancellation System); PHP manual, Fibers.
+ *
+ * @see https://www.php.net/manual/en/language.fibers.php
  *
  * @since 4.0.0
  *
@@ -42,131 +43,127 @@ use KaririCode\EventLoop\Exception\EventLoopException;
  */
 final class Suspension
 {
-    private bool $pending = true;
-    private bool $suspended = false;
+    private const int WAITING = 0;
+    private const int SUSPENDED = 1;
+    private const int SETTLED = 2;
+    private const int DELIVERED = 3;
+
+    private int $state = self::WAITING;
+
     private mixed $value = null;
+
     private ?\Throwable $error = null;
-    /** @var \Fiber<mixed, mixed, mixed, mixed>|null */
-    private ?\Fiber $fiber = null;
 
-    /** @var \Closure(): void Starts the event loop when suspending from {main} */
-    private readonly \Closure $runLoop;
-
-    /** @var \Closure(): void Stops the event loop when resuming */
-    private readonly \Closure $stopLoop;
+    /** @var (\Closure(): void)|null Continues the parked fiber, or stops the loop {main} waits in */
+    private ?\Closure $wake = null;
 
     /**
-     * @param callable(): void $runLoop
-     * @param callable(): void $stopLoop
+     * @param \Closure(): void $runLoop       runs the loop when {main} suspends
+     * @param \Closure(): void $stopLoop      stops it when {main} is resumed
+     * @param \Closure(): bool $loopIsRunning whether a callback is calling suspend() in {main}
      */
     public function __construct(
-        callable $runLoop,
-        callable $stopLoop,
-    ) {
-        $this->runLoop = $runLoop(...);
-        $this->stopLoop = $stopLoop(...);
-    }
+        private readonly \Closure $runLoop,
+        private readonly \Closure $stopLoop,
+        private readonly \Closure $loopIsRunning,
+    ) {}
 
     /**
-     * Suspend the current execution context.
-     *
-     * If called from within a Fiber, suspends that Fiber.
-     * If called from {main}, starts the event loop and blocks.
+     * Wait until resume() or throw().
      *
      * @return TResult The value passed to resume()
      *
-     * @throws \Throwable If throw() was called instead of resume()
+     * @throws \Throwable The exception passed to throw()
      */
     public function suspend(): mixed
     {
-        if (!$this->pending) {
-            throw EventLoopException::suspensionAlreadyResumed();
+        if ($this->state === self::SETTLED) {
+            return $this->deliver();
         }
 
-        $this->suspended = true;
-        $this->fiber = \Fiber::getCurrent();
+        if ($this->state !== self::WAITING) {
+            throw LoopMisuseException::suspensionReused();
+        }
 
-        if ($this->fiber !== null) {
-            // Inside a fiber — suspend it, control returns to the loop
+        $fiber = \Fiber::getCurrent();
+
+        if ($fiber === null && ($this->loopIsRunning)()) {
+            throw LoopMisuseException::mainSuspendedWhileRunning();
+        }
+
+        $this->state = self::SUSPENDED;
+
+        if ($fiber !== null) {
+            $this->wake = static function () use ($fiber): void {
+                $fiber->resume();
+            };
             \Fiber::suspend();
-
-            if ($this->error !== null) {
-                throw $this->error;
-            }
-
-            return $this->value;
+        } else {
+            $this->wake = $this->stopLoop;
+            ($this->runLoop)();
         }
 
-        // In {main} — run the event loop until resumed
-        ($this->runLoop)();
+        // Still suspended: the loop stopped without resume() or throw()
+        if ($this->isSuspended()) {
+            $this->state = self::DELIVERED;
+
+            throw LoopMisuseException::loopEndedWhileSuspended();
+        }
+
+        return $this->deliver();
+    }
+
+    /**
+     * @param TResult $value
+     */
+    public function resume(mixed $value = null): void
+    {
+        $this->settle($value, null);
+    }
+
+    public function throw(\Throwable $throwable): void
+    {
+        $this->settle(null, $throwable);
+    }
+
+    /** Whether resume() or throw() is still to come. */
+    public function isPending(): bool
+    {
+        return $this->state < self::SETTLED;
+    }
+
+    public function isSuspended(): bool
+    {
+        return $this->state === self::SUSPENDED;
+    }
+
+    private function settle(mixed $value, ?\Throwable $error): void
+    {
+        if ($this->state >= self::SETTLED) {
+            throw LoopMisuseException::suspensionResumedTwice();
+        }
+
+        // Set by suspend() only: a waiting suspension has nothing to wake
+        $wake = $this->wake;
+        $this->state = self::SETTLED;
+        $this->value = $value;
+        $this->error = $error;
+
+        if ($wake !== null) {
+            $wake();
+        }
+    }
+
+    /** @return TResult */
+    private function deliver(): mixed
+    {
+        $this->state = self::DELIVERED;
 
         if ($this->error !== null) {
             throw $this->error;
         }
 
+        /** @var TResult */
         return $this->value;
-    }
-
-    /**
-     * Resume the suspended context with a value.
-     *
-     * @param TResult $value
-     */
-    public function resume(mixed $value = null): void
-    {
-        if (!$this->pending) {
-            throw EventLoopException::suspensionAlreadyResumed();
-        }
-
-        $this->pending = false;
-        $this->value = $value;
-
-        if (!$this->suspended) {
-            return;
-        }
-
-        $this->suspended = false;
-
-        if ($this->fiber !== null) {
-            $this->fiber->resume($value);
-        } else {
-            // Was suspended from {main} — stop the loop
-            ($this->stopLoop)();
-        }
-    }
-
-    /**
-     * Resume the suspended context with an exception.
-     */
-    public function throw(\Throwable $throwable): void
-    {
-        if (!$this->pending) {
-            throw EventLoopException::suspensionAlreadyResumed();
-        }
-
-        $this->pending = false;
-        $this->error = $throwable;
-
-        if (!$this->suspended) {
-            return;
-        }
-
-        $this->suspended = false;
-
-        if ($this->fiber !== null) {
-            $this->fiber->throw($throwable);
-        } else {
-            ($this->stopLoop)();
-        }
-    }
-
-    public function isPending(): bool
-    {
-        return $this->pending;
-    }
-
-    public function isSuspended(): bool
-    {
-        return $this->suspended;
     }
 }

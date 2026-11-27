@@ -7,15 +7,16 @@ namespace KaririCode\EventLoop\Cancellation;
 use KaririCode\EventLoop\Exception\CancelledException;
 
 /**
- * Write side of the cancellation system.
+ * The write side of a cancellation: whoever holds the source cancels, and
+ * the operations it started watch only its token.
  *
- * The source owns the token and is the only object that can
- * trigger cancellation. Consumers receive only the read-only
- * CancellationToken.
+ * Preconditions: the reason is the application's own text, quoted in the
+ * CancelledException (2400), never client input; only the first cancel()
+ * counts.
  *
- * Splits writing from reading: the source cancels, and operations watch the token.
+ * Thread-safety: one source per operation tree, on one loop.
  *
- * References: ADR-004 (Cooperative Cancellation System).
+ * Side effects: cancel() runs the token's listeners.
  *
  * Example:
  *
@@ -23,29 +24,28 @@ use KaririCode\EventLoop\Exception\CancelledException;
  *
  *     $source = new CancellationSource();
  *     $loop->delay(5.0, static fn () => $source->cancel('took too long'));
- *     startDownload($source->token); // the operation watches the token, never the source
+ *     $download->start($source->token); // the operation watches the token, never the source
+ *
+ * References: ADR-004 (Cooperative Cancellation System); ADR-008
+ * (Exceptions and the EL Code Block).
+ *
+ * @see https://learn.microsoft.com/en-us/dotnet/standard/threading/cancellation-in-managed-threads
  *
  * @since 4.0.0
  */
-final class CancellationSource
+final readonly class CancellationSource
 {
-    public readonly CancellationToken $token;
+    public CancellationToken $token;
 
     public function __construct()
     {
         $this->token = new CancellationToken();
     }
 
-    /**
-     * Request cancellation with an optional reason.
-     */
-    public function cancel(?string $reason = null): void
+    /** Cancel the token, with the application's reason when given. */
+    public function cancel(string $reason = ''): void
     {
-        $exception = $reason !== null
-            ? CancelledException::cancelled($reason)
-            : null;
-
-        $this->token->trigger($exception);
+        $this->token->trigger(CancelledException::cancelled($reason));
     }
 
     public function isCancelled(): bool

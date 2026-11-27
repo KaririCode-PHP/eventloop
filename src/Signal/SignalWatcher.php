@@ -4,101 +4,106 @@ declare(strict_types=1);
 
 namespace KaririCode\EventLoop\Signal;
 
+use KaririCode\EventLoop\Exception\UnsupportedSignalException;
+
 /**
- * POSIX signal watcher for the event loop.
+ * The signal callbacks of a loop, each under its callback id. The pcntl
+ * handler only records that a signal arrived; processPending() runs the
+ * callbacks, so they run on the loop, between other callbacks, never in the
+ * middle of one. The first callback for a signal installs the handler and
+ * the last one removed puts back the handler that was there before.
  *
- * Registers pcntl signal handlers and dispatches to user callbacks.
- * Multiple listeners per signal are supported. Requires ext-pcntl;
- * degrades gracefully to a no-op when unavailable.
+ * Preconditions: needs ext-pcntl; SIGKILL, SIGSTOP and numbers outside the
+ * platform's range are refused before PHP would end the process
+ * (UnsupportedSignalException 2300, 2301). A signal that arrives several
+ * times between two ticks runs its callbacks once.
  *
- * Preconditions: needs ext-pcntl; a pcntl handler is installed while a
- * signal has listeners and the default restored when the last one leaves;
- * listeners run when the adapter dispatches pending signals.
+ * Thread-safety: signal handlers are process-wide: one loop per process
+ * should watch a given signal.
  *
- * Thread-safety: signal handlers are process-wide: one watcher per process —
- * two loops in one process would compete for the same signals.
- *
- * Side effects: installs a pcntl handler for a signal while it has listeners
- * and restores the default handler when the last one leaves.
- *
- * References: ADR-001 (Composition-Based Loop Architecture); ADR-002
- * (Unified Callback Registry).
+ * Side effects: installs and restores process-wide pcntl handlers;
+ * processPending() calls pcntl_signal_dispatch() and runs callbacks.
  *
  * Example:
  *
  *     use KaririCode\EventLoop\Signal\SignalWatcher;
  *
- *     // Adapters own one; the loop's onSignal() goes through it
- *     $signals = new SignalWatcher();
- *     $signals->add(SIGUSR1, static fn () => error_log('SIGUSR1'));
- *     $signals->processPending(); // runs the listeners of signals that arrived since the last call
+ *     $watcher = new SignalWatcher();
+ *     $watcher->add(SIGTERM, 'signal_1', static fn (int $signal) => $server->drain());
+ *     $watcher->processPending(); // runs the callback if SIGTERM arrived
+ *
+ * References: ADR-001 (Composition-Based Loop Architecture); ADR-006
+ * (Signals, EINTR and the Error Handler); PHP manual, pcntl_signal() and
+ * pcntl_signal_dispatch(); signal(7).
+ *
+ * @see https://www.php.net/manual/en/function.pcntl-signal-dispatch.php
  *
  * @since 4.0.0
  */
 final class SignalWatcher implements \Countable
 {
-    /** @var array<int, list<callable>> Listeners keyed by signal number. */
+    /** @var array<int, array<string, \Closure(int): mixed>> Callbacks by signal, then key */
     private array $listeners = [];
 
-    private bool $asyncEnabled = false;
+    /** @var array<string, int> Signal of each key */
+    private array $signalOf = [];
+
+    /** @var array<int, mixed> Handler that was installed before, by signal */
+    private array $previous = [];
+
+    /** @var array<int, true> Signals recorded since the last dispatch */
+    private array $pending = [];
 
     /**
-     * Register a listener for a signal.
+     * @param callable(int): mixed $callback receives the signal number
      */
-    public function add(int $signal, callable $callback): void
-    {
-        if (!\function_exists('pcntl_signal')) {
-            return;
-        }
-
-        $this->ensureAsyncSignals();
-
-        $this->listeners[$signal][] = $callback;
-
-        pcntl_signal($signal, function (int $signo): void {
-            $this->dispatch($signo);
-        });
-    }
-
-    /**
-     * Remove a specific listener for a signal.
-     */
-    public function remove(int $signal, callable $callback): void
+    public function add(int $signal, string $key, callable $callback): void
     {
         if (!isset($this->listeners[$signal])) {
+            $this->install($signal);
+        }
+
+        $this->listeners[$signal][$key] = $callback(...);
+        $this->signalOf[$key] = $signal;
+    }
+
+    /** Stop the callback under $key; an unknown key is ignored. */
+    public function remove(string $key): void
+    {
+        if (!isset($this->signalOf[$key])) {
             return;
         }
 
-        $this->listeners[$signal] = array_values(
-            array_filter(
-                $this->listeners[$signal],
-                static fn(callable $listener): bool => $listener !== $callback,
-            ),
-        );
+        $signal = $this->signalOf[$key];
+        unset($this->signalOf[$key], $this->listeners[$signal][$key]);
 
         if ($this->listeners[$signal] === []) {
-            unset($this->listeners[$signal]);
-            $this->restoreDefault($signal);
+            unset($this->listeners[$signal], $this->pending[$signal]);
+            $this->uninstall($signal);
         }
     }
 
     /**
-     * Dispatch all listeners for a signal.
-     */
-    public function dispatch(int $signal): void
-    {
-        foreach ($this->listeners[$signal] ?? [] as $listener) {
-            $listener($signal);
-        }
-    }
-
-    /**
-     * Process any pending signals (for non-async mode).
+     * Run the callbacks of every signal recorded since the last call.
      */
     public function processPending(): void
     {
-        if (\function_exists('pcntl_signal_dispatch')) {
-            pcntl_signal_dispatch();
+        if ($this->listeners === []) {
+            return;
+        }
+
+        pcntl_signal_dispatch(); // runs record() for signals PHP has queued
+
+        $arrived = $this->pending;
+        $this->pending = [];
+
+        foreach (array_keys($arrived) as $signal) {
+            foreach (array_keys($this->listeners[$signal] ?? []) as $key) {
+                // A callback that ran before may have removed this one
+                if (isset($this->listeners[$signal][$key])) {
+                    ($this->listeners[$signal][$key])($signal);
+                }
+            }
         }
     }
 
@@ -110,34 +115,45 @@ final class SignalWatcher implements \Countable
     #[\Override]
     public function count(): int
     {
-        $total = 0;
-
-        foreach ($this->listeners as $list) {
-            $total += \count($list);
-        }
-
-        return $total;
+        return \count($this->signalOf);
     }
 
     // ── Internal ─────────────────────────────────────────────────────────
 
-    private function ensureAsyncSignals(): void
+    private function install(int $signal): void
     {
-        if ($this->asyncEnabled) {
-            return;
+        if (!\function_exists('pcntl_signal')) {
+            throw UnsupportedSignalException::signalsUnavailable();
         }
 
-        if (\function_exists('pcntl_async_signals')) {
-            pcntl_async_signals(true);
+        // PHP ends the process with a fatal error rather than report these two
+        if ($signal === \SIGKILL || $signal === \SIGSTOP) {
+            throw UnsupportedSignalException::notCatchable($signal);
         }
 
-        $this->asyncEnabled = true;
+        try {
+            $this->previous[$signal] = pcntl_signal_get_handler($signal);
+            pcntl_signal($signal, $this->record(...));
+        } catch (\ValueError) {
+            throw UnsupportedSignalException::notCatchable($signal);
+        }
     }
 
-    private function restoreDefault(int $signal): void
+    private function record(int $signal): void
     {
-        if (\function_exists('pcntl_signal')) {
-            pcntl_signal($signal, SIG_DFL);
-        }
+        $this->pending[$signal] = true;
+    }
+
+    private function uninstall(int $signal): void
+    {
+        /** @psalm-suppress MixedArgumentTypeCoercion a handler pcntl returned is one pcntl_signal() accepted before */
+        pcntl_signal($signal, self::restorable($this->previous[$signal]));
+        unset($this->previous[$signal]);
+    }
+
+    /** The handler pcntl_signal_get_handler() returned, in the type pcntl_signal() takes back. */
+    private static function restorable(mixed $handler): callable|int
+    {
+        return \is_int($handler) || \is_callable($handler) ? $handler : \SIG_DFL;
     }
 }

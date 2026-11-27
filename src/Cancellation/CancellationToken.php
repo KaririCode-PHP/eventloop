@@ -7,98 +7,113 @@ namespace KaririCode\EventLoop\Cancellation;
 use KaririCode\EventLoop\Exception\CancelledException;
 
 /**
- * Cooperative cancellation token for async operations.
+ * The read side of a cancellation: operations ask whether it was
+ * cancelled, throw when it was, or subscribe to be told. Only its
+ * CancellationSource (or a composite or timeout built on it) cancels it.
  *
- * Propagates cancellation requests through operation chains.
- * The token is read-only; only the CancellationSource can trigger it.
+ * Preconditions: listeners run synchronously, in subscription order, when
+ * the token is cancelled — and at once when it already was; every listener
+ * runs even if one throws, and the first throwable is rethrown afterwards.
+ * onCancel() returns a subscription id: unsubscribe a listener that
+ * outlives its operation, or a long-lived token keeps it for good.
  *
- * This goes BEYOND what Revolt offers at the event loop layer.
- * Amp has cancellation at the Future level, but not integrated
- * into the core loop primitives. KaririCode provides it natively:
+ * Thread-safety: one token can be watched by any number of operations on
+ * one loop; it is cancelled once.
  *
- * Preconditions: listeners added with onCancel() run synchronously, in
- * order, when the source cancels — and at once if the token is already
- * cancelled; throwIfCancelled() throws the CancelledException it was
- * cancelled with.
- *
- * Thread-safety: one token can be watched by any number of operations on one
- * loop; it is cancelled once.
+ * Side effects: cancellation runs the listeners.
  *
  * Example:
  *
  *     use KaririCode\EventLoop\Cancellation\CancellationSource;
  *
  *     $source = new CancellationSource();
- *     $loop->delay(5.0, static fn () => $source->cancel());
- *     // Any operation can check the token, or be told when it fires:
- *     $source->token->onCancel(static fn () => $connection->close());
- *     $result = $suspension->suspend();
- *     $source->token->throwIfCancelled(); // CancelledException once cancelled
+ *     $subscription = $source->token->onCancel(static fn () => $connection->close());
+ *     // ... the operation finished first:
+ *     $source->token->unsubscribe($subscription);
  *
- * References: ADR-004 (Cooperative Cancellation System).
+ * References: ADR-004 (Cooperative Cancellation System); Microsoft,
+ * "Cancellation in Managed Threads".
+ *
+ * @see https://learn.microsoft.com/en-us/dotnet/standard/threading/cancellation-in-managed-threads
  *
  * @since 4.0.0
  */
 final class CancellationToken
 {
-    private bool $cancelled = false;
     private ?CancelledException $reason = null;
 
-    /** @var list<\Closure(CancelledException): void> */
+    /** @var array<int, \Closure(CancelledException): mixed> */
     private array $listeners = [];
 
-    /**
-     * Whether cancellation has been requested.
-     */
+    private int $nextSubscription = 0;
+
     public function isCancelled(): bool
     {
-        return $this->cancelled;
+        return $this->reason !== null;
     }
 
     /**
-     * Throws CancelledException if cancellation has been requested.
+     * @throws CancelledException the one the token was cancelled with
      */
     public function throwIfCancelled(): void
     {
-        if ($this->cancelled) {
-            throw $this->reason ?? CancelledException::cancelled();
+        if ($this->reason !== null) {
+            throw $this->reason;
         }
     }
 
     /**
-     * Register a listener invoked when cancellation occurs.
-     * If already cancelled, the listener fires immediately.
+     * Run $listener when the token is cancelled, or now if it already is.
      *
-     * @param callable(CancelledException): void $listener
+     * @param callable(CancelledException): mixed $listener
+     *
+     * @return int Subscription id for unsubscribe()
      */
-    public function onCancel(callable $listener): void
+    public function onCancel(callable $listener): int
     {
-        if ($this->cancelled) {
-            $listener($this->reason ?? CancelledException::cancelled());
+        $subscription = ++$this->nextSubscription;
 
-            return;
+        if ($this->reason !== null) {
+            $listener($this->reason);
+        } else {
+            $this->listeners[$subscription] = $listener(...);
         }
 
-        $this->listeners[] = $listener(...);
+        return $subscription;
     }
 
-    // ── Internal (called by CancellationSource) ──────────────────────────
-
-    /** @internal */
-    public function trigger(?CancelledException $reason = null): void
+    /** Drop a listener that has not run; an unknown id is ignored. */
+    public function unsubscribe(int $subscription): void
     {
-        if ($this->cancelled) {
+        unset($this->listeners[$subscription]);
+    }
+
+    /**
+     * Cancel the token: the first call wins, later ones change nothing.
+     *
+     * @internal Called by CancellationSource, CompositeCancellation and TimeoutCancellation.
+     */
+    public function trigger(CancelledException $reason): void
+    {
+        if ($this->reason !== null) {
             return;
         }
 
-        $this->cancelled = true;
-        $reason ??= CancelledException::cancelled();
         $this->reason = $reason;
+        $listeners = $this->listeners;
+        $this->listeners = [];
+        $failure = null;
 
-        foreach ($this->listeners as $listener) {
-            $listener($reason);
+        foreach ($listeners as $listener) {
+            try {
+                $listener($reason);
+            } catch (\Throwable $thrown) {
+                $failure ??= $thrown;
+            }
         }
 
-        $this->listeners = [];
+        if ($failure !== null) {
+            throw $failure;
+        }
     }
 }

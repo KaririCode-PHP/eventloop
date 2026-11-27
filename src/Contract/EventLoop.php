@@ -4,32 +4,29 @@ declare(strict_types=1);
 
 namespace KaririCode\EventLoop\Contract;
 
+use KaririCode\EventLoop\Exception\InvalidStreamException;
+use KaririCode\EventLoop\Exception\LoopMisuseException;
+use KaririCode\EventLoop\Exception\UnknownCallbackException;
+use KaririCode\EventLoop\Exception\UnsupportedSignalException;
 use KaririCode\EventLoop\Fiber\Suspension;
 
 /**
- * Non-blocking event loop for I/O multiplexing.
+ * A non-blocking event loop: one-shot and periodic timers, stream readiness,
+ * signals, deferred callbacks and microtasks, all managed through the
+ * callback id each registration returns, plus fiber suspensions for
+ * synchronous-looking waits. Names follow Revolt (delay, repeat, defer,
+ * queue); there is one name per operation.
  *
- * Complete API supporting timers, streams, signals, future-ticks,
- * microtasks, fiber suspensions, and unified callback management.
+ * ARFA 1.3 P4 (Protocol Agnosticism): application code depends on this
+ * contract, never on an adapter.
  *
- * API naming follows Revolt conventions (delay/repeat/defer/queue)
- * while preserving ReactPHP aliases for ecosystem compatibility.
- *
- * Exclusive features beyond both Revolt and ReactPHP:
- *   - Built-in Suspension factory with {main} auto-run
- *   - Callback enable/disable/reference as contract methods
- *   - cancel() works uniformly on timers, streams, signals
- *   - Error handler at contract level (not hidden in driver)
- *
- * ARFA 1.3 P4 (Protocol Agnosticism): application code depends
- * on this contract, never on a specific adapter.
- *
- * Preconditions: times are in seconds. Callback ids come from the
- * registering call: enable(), disable(), reference() and unreference() throw
- * for an unknown id, cancel() ignores one. run() is not reentrant — never
- * call it from a callback, or the outer run() ends when the inner one
- * returns — and it returns once no referenced callback is left or stop() is
- * called; without an error handler, a callback's exception leaves run().
+ * Preconditions: times are in seconds, finite and 0 or more. Callback ids
+ * come from the registering call. A one-shot callback (delay, defer) is
+ * unregistered before it runs, and a stream callback when its stream is
+ * closed, so cancel(), disable() and unreference() ignore an unknown id;
+ * enable() and reference() throw UnknownCallbackException for one. run() is not reentrant: calling it from a callback throws; it
+ * returns once no referenced, enabled callback is left or stop() is called.
+ * Without an error handler, a callback's exception leaves run().
  *
  * Thread-safety: one loop per process or worker, driven from one thread;
  * create it and pass it explicitly — there is no process-wide loop (Spec
@@ -39,17 +36,20 @@ use KaririCode\EventLoop\Fiber\Suspension;
  * cancelled; run() blocks until no referenced callback is left or stop() is
  * called; a throwing callback goes to the error handler.
  *
- * References: ADR-001 (Composition-Based Loop Architecture); ADR-002
- * (Unified Callback Registry); ADR-003 (Fiber-Based Suspension API); ADR-004
- * (Cooperative Cancellation System); ADR-006 (EINTR Retry and Global Error
- * Handler); ADR-007 (No Process-Wide Loop).
- *
  * Example:
  *
  *     $tick = $loop->repeat(1.0, static fn () => print "tick\n");
  *     $loop->delay(3.5, static fn () => $loop->cancel($tick));
  *     $loop->defer(static fn () => print "first, on the next tick\n");
  *     $loop->run(); // returns when no referenced callback is left, or on stop()
+ *
+ * References: ADR-001 (Composition-Based Loop Architecture); ADR-002
+ * (Unified Callback Registry); ADR-003 (Fiber-Based Suspension API); ADR-004
+ * (Cooperative Cancellation System); ADR-006 (Signals, EINTR and the Error
+ * Handler); ADR-007 (No Process-Wide Loop); ADR-011 (One Name per
+ * Operation); ADR-012 (Metrics through kariricode/async-primitives).
+ *
+ * @see https://github.com/revoltphp/event-loop
  *
  * @since 4.0.0
  */
@@ -63,110 +63,129 @@ interface EventLoop
 
     public function isRunning(): bool;
 
-    // ── Timers (modern API) ──────────────────────────────────────────────
+    // ── Timers ───────────────────────────────────────────────────────────
 
     /**
-     * @return string Callback identifier for cancel/enable/disable
+     * Run $callback once, $seconds from now.
+     *
+     * @param callable(): mixed $callback
+     *
+     * @return string Callback id
+     *
+     * @throws LoopMisuseException for a negative, infinite or NAN time (2100)
      */
     public function delay(float $seconds, callable $callback): string;
 
-    /** @return string Callback identifier */
+    /**
+     * Run $callback every $interval seconds, at most once per tick.
+     *
+     * @param callable(): mixed $callback
+     *
+     * @return string Callback id
+     *
+     * @throws LoopMisuseException for a negative, infinite or NAN interval (2100)
+     */
     public function repeat(float $interval, callable $callback): string;
 
-    // ── Timers (ReactPHP aliases) ────────────────────────────────────────
-
-    /** Alias for delay(). @return string */
-    public function addTimer(float $seconds, callable $callback): string;
-
-    /** Alias for repeat(). @return string */
-    public function addPeriodicTimer(float $interval, callable $callback): string;
-
-    public function cancelTimer(string $timerId): void;
-
-    // ── Immediate Callbacks ──────────────────────────────────────────────
+    // ── Deferred callbacks and microtasks ────────────────────────────────
 
     /**
-     * Execute on next tick, before I/O poll.
+     * Run $callback once on the next tick, before the loop waits for I/O.
      *
-     * @return string Callback identifier
+     * @param callable(): mixed $callback
+     *
+     * @return string Callback id
      */
     public function defer(callable $callback): string;
 
     /**
-     * Execute as microtask within the current tick.
-     * Fire-and-forget; no callback identifier returned.
+     * Run $callback right after the current callback returns, before any
+     * other callback; it has no id and cannot be cancelled.
+     *
+     * @param callable(): mixed $callback
      */
     public function queue(callable $callback): void;
 
-    /** Alias for defer() without return — ReactPHP compat. */
-    public function futureTick(callable $callback): void;
-
-    // ── Streams (modern API returning IDs) ───────────────────────────────
+    // ── Streams ──────────────────────────────────────────────────────────
 
     /**
-     * @param resource $stream
+     * Run $callback with the stream each time it can be read without
+     * blocking. Closing the stream cancels the callback at the next tick.
      *
-     * @return string Callback identifier
+     * @param resource              $stream
+     * @param callable(mixed): mixed $callback receives the stream
+     *
+     * @return string Callback id
+     *
+     * @throws InvalidStreamException for a value that is not an open stream (2200)
      */
     public function onReadable($stream, callable $callback): string;
 
     /**
-     * @param resource $stream
+     * Run $callback with the stream each time it can be written without
+     * blocking. Closing the stream cancels the callback at the next tick.
      *
-     * @return string Callback identifier
+     * @param resource              $stream
+     * @param callable(mixed): mixed $callback receives the stream
+     *
+     * @return string Callback id
+     *
+     * @throws InvalidStreamException for a value that is not an open stream (2200)
      */
     public function onWritable($stream, callable $callback): string;
 
-    // ── Streams (ReactPHP aliases) ───────────────────────────────────────
-
-    /** @param resource $stream */
-    public function addReadStream($stream, callable $callback): void;
-
-    /** @param resource $stream */
-    public function addWriteStream($stream, callable $callback): void;
-
-    /** @param resource $stream */
-    public function removeReadStream($stream): void;
-
-    /** @param resource $stream */
-    public function removeWriteStream($stream): void;
-
     // ── Signals ──────────────────────────────────────────────────────────
 
-    /** @return string Callback identifier */
+    /**
+     * Run $callback with the signal number, on the loop, each time the
+     * process receives $signal.
+     *
+     * @param callable(int): mixed $callback
+     *
+     * @return string Callback id
+     *
+     * @throws UnsupportedSignalException without ext-pcntl (2300), or for SIGKILL, SIGSTOP or an out-of-range number (2301)
+     */
     public function onSignal(int $signal, callable $callback): string;
 
-    public function addSignal(int $signal, callable $callback): void;
+    // ── Callback management ──────────────────────────────────────────────
 
-    public function removeSignal(int $signal, callable $callback): void;
-
-    // ── Unified Callback Management ──────────────────────────────────────
-
-    /** Permanently remove any callback by identifier. */
+    /** Remove a callback for good; an unknown id is ignored. */
     public function cancel(string $callbackId): void;
 
-    /** Temporarily disable (pause without removal). */
+    /** Pause a callback without removing it; it neither runs nor keeps the loop alive. An unknown id is ignored. */
     public function disable(string $callbackId): void;
 
-    /** Re-enable a previously disabled callback. */
+    /**
+     * Resume a disabled callback; a delay starts its full delay again.
+     *
+     * @throws UnknownCallbackException for an id that is not registered (2050)
+     * @throws InvalidStreamException   for a stream callback whose stream was closed while disabled (2200)
+     */
     public function enable(string $callbackId): void;
 
-    /** Unreferenced callbacks don't keep the loop alive. */
+    /** An unreferenced callback still runs, but does not keep the loop alive. An unknown id is ignored. */
     public function unreference(string $callbackId): void;
 
-    /** Referenced callbacks keep the loop alive (default). */
+    /**
+     * A referenced callback keeps the loop alive (the default).
+     *
+     * @throws UnknownCallbackException for an id that is not registered (2050)
+     */
     public function reference(string $callbackId): void;
 
-    // ── Fiber Integration ────────────────────────────────────────────────
+    // ── Fibers ───────────────────────────────────────────────────────────
 
     /** @return Suspension<mixed> */
     public function createSuspension(): Suspension;
 
-    // ── Error Handling ───────────────────────────────────────────────────
+    // ── Errors ───────────────────────────────────────────────────────────
 
     /**
-     * Global handler for uncaught callback exceptions.
-     * Pass null to clear (exceptions will stop the loop).
+     * Route exceptions thrown by callbacks to $handler; null restores the
+     * default, where the exception leaves run().
+     *
+     * @param null|callable(\Throwable): mixed $handler
      */
-    public function setErrorHandler(?callable $handler): void;
+    public function handleErrorsWith(?callable $handler): void;
 }

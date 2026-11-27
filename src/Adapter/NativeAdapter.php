@@ -10,50 +10,40 @@ use KaririCode\EventLoop\Stream\StreamWatcher;
 use KaririCode\EventLoop\Timer\TimerScheduler;
 
 /**
- * Pure-PHP event loop adapter using stream_select().
+ * The adapter of plain PHP: one tick runs the deferred callbacks, the due
+ * timers and the signals that arrived, then waits in stream_select() — or
+ * usleep() when no stream is watched — until a stream is ready, the next
+ * timer is due or the wait limit passes. A signal interrupts the wait.
  *
- * Always available — no extensions required. Suitable for
- * moderate workloads (up to ~5 000 concurrent streams).
+ * Preconditions: the scheduler and watchers are the ones LoopDriver
+ * registers on (LoopBackend). The wait is 0 while deferred work is queued,
+ * and nothing is waited for when no timer, stream or signal is watched.
  *
- * Poll algorithm:
- *   1. Process all future-tick callbacks
- *   2. Fire expired timers
- *   3. Compute timeout = min(nextTimerDelay, maxTimeout)
- *   4. stream_select(readStreams, writeStreams, null, timeout)
- *   5. Dispatch I/O callbacks for ready streams
- *   6. Dispatch pending signals
+ * Thread-safety: one adapter per loop, driven from the loop's thread.
  *
- * Complexity per tick: O(n) where n = watched streams
- * (stream_select scans all descriptors on each call).
- *
- * Preconditions: tick() blocks in stream_select() for up to $timeout
- * seconds, or in usleep() when nothing is watched; a signal that interrupts
- * the wait (EINTR) is retried rather than reported (ADR-006). Build it with
- * the scheduler and watchers LoopDriver will use, passed together in a
- * LoopBackend.
- *
- * Thread-safety: drives one loop in one process; never share an adapter
- * between two loops.
- *
- * Side effects: tick() waits in stream_select() — or usleep() when nothing
- * is watched — then runs the due timers, ready streams and pending signals;
- * watching a signal installs a pcntl handler.
- *
- * References: ADR-001 (Composition-Based Loop Architecture); ADR-006 (EINTR
- * Retry and Global Error Handler).
+ * Side effects: runs callbacks; blocks the process in stream_select() or
+ * usleep(); a warning from stream_select() (an interrupted wait) is
+ * absorbed by a scoped error handler and the tick ends early.
  *
  * Example:
  *
- *     use KaririCode\EventLoop\LoopFactory;
+ *     use KaririCode\EventLoop\Adapter\LoopBackend;
  *
- *     $loop = LoopFactory::createWith('native'); // stream_select() and pcntl; no extension needed
+ *     $backend = LoopBackend::native();
+ *     $backend->adapter->tick(0.05); // nothing watched: returns at once
+ *
+ * References: ADR-001 (Composition-Based Loop Architecture); ADR-006
+ * (Signals, EINTR and the Error Handler); ADR-010 (The Native Adapter
+ * Only); PHP manual, stream_select().
+ *
+ * @see https://www.php.net/manual/en/function.stream-select.php
  *
  * @since 4.0.0
  */
 final class NativeAdapter implements LoopAdapter
 {
-    /** @var list<callable> */
-    private array $futureTickQueue = [];
+    /** @var list<\Closure(): mixed> */
+    private array $deferred = [];
 
     public function __construct(
         private readonly TimerScheduler $timers,
@@ -62,123 +52,82 @@ final class NativeAdapter implements LoopAdapter
     ) {}
 
     #[\Override]
-    public function isAvailable(): bool
-    {
-        return true;
-    }
-
-    #[\Override]
-    public function supportsCoroutines(): bool
-    {
-        return false;
-    }
-
-    /**
-     * Enqueue a future-tick callback.
-     */
-    #[\Override]
     public function enqueueTick(callable $callback): void
     {
-        $this->futureTickQueue[] = $callback;
+        $this->deferred[] = $callback(...);
     }
 
     #[\Override]
-    public function tick(float $timeout): bool
+    public function tick(float $maxWait): void
     {
-        // 1. Drain the future-tick queue
-        $this->drainFutureTicks();
-
-        // 2. Fire expired timers
-        $now = TimerScheduler::now();
-        $this->timers->tick($now);
-
-        // 3. Check if any watchers remain
-        if (!$this->hasWork()) {
-            return false;
-        }
-
-        // 4. Compute I/O poll timeout
-        $pollTimeout = $this->computePollTimeout($timeout);
-
-        // 5. Poll streams via stream_select
-        $this->pollStreams($pollTimeout);
-
-        // 6. Dispatch pending signals
+        $this->runDeferred();
+        $this->timers->tick(TimerScheduler::now());
         $this->signals->processPending();
 
-        return true;
+        $wait = $this->waitLimit($maxWait);
+
+        if ($wait !== null) {
+            $this->wait($wait);
+            $this->signals->processPending();
+        }
     }
 
     // ── Internal ─────────────────────────────────────────────────────────
 
-    private function drainFutureTicks(): void
+    private function runDeferred(): void
     {
-        while ($this->futureTickQueue !== []) {
-            $queue = $this->futureTickQueue;
-            $this->futureTickQueue = [];
+        // Callbacks deferred while these run wait for the next tick
+        $batch = $this->deferred;
+        $this->deferred = [];
 
-            foreach ($queue as $callback) {
-                $callback();
-            }
+        foreach ($batch as $callback) {
+            $callback();
         }
     }
 
-    private function hasWork(): bool
+    /** Seconds to wait, or null when nothing is watched and there is nothing to wait for. */
+    private function waitLimit(float $maxWait): ?float
     {
-        return !$this->timers->isEmpty()
-            || $this->streams->hasStreams()
-            || $this->signals->hasListeners()
-            || $this->futureTickQueue !== [];
-    }
-
-    private function computePollTimeout(float $maxTimeout): float
-    {
-        $now = TimerScheduler::now();
-        $nextTimer = $this->timers->nextFireDelay($now);
-
-        if ($nextTimer === null) {
-            return $this->streams->hasStreams() ? $maxTimeout : 0.0;
+        if ($this->deferred !== []) {
+            return 0.0;
         }
 
-        return min($nextTimer, $maxTimeout);
+        $nextTimer = $this->timers->nextFireDelay(TimerScheduler::now());
+
+        if ($nextTimer !== null) {
+            return min($nextTimer, $maxWait);
+        }
+
+        return $this->streams->hasStreams() || $this->signals->hasListeners() ? $maxWait : null;
     }
 
-    private function pollStreams(float $timeout): void
+    private function wait(float $seconds): void
     {
-        $readStreams = $this->streams->readStreams;
-        $writeStreams = $this->streams->writeStreams;
+        $read = $this->streams->readStreams;
+        $write = $this->streams->writeStreams;
 
-        if ($readStreams === [] && $writeStreams === []) {
-            if ($timeout > 0) {
-                usleep((int) ($timeout * 1_000_000));
-            }
+        if ($read === [] && $write === []) {
+            usleep((int) ($seconds * 1e6)); // a signal ends it early
 
             return;
         }
 
         $except = null;
-        $seconds = (int) floor($timeout);
-        $microseconds = (int) (($timeout - $seconds) * 1_000_000);
+        $whole = (int) $seconds;
+        $micro = (int) (($seconds - (float) $whole) * 1e6);
 
-        // stream_select modifies arrays in-place
-        $read = $readStreams;
-        $write = $writeStreams;
+        // An interrupted select warns and returns false; processPending() right after it dispatches the signal
+        set_error_handler(static fn(): bool => true);
 
-        // EINTR-safe: retry if stream_select is interrupted by a signal
-        do {
-            $changed = @stream_select($read, $write, $except, $seconds, $microseconds);
-        } while (
-            $changed === false
-            && \defined('PCNTL_EINTR')
-            && \function_exists('pcntl_get_last_error')
-            && pcntl_get_last_error() === \PCNTL_EINTR
-        );
-
-        if ($changed === false || $changed === 0) {
-            return;
+        try {
+            $ready = stream_select($read, $write, $except, $whole, $micro);
+        } finally {
+            restore_error_handler();
         }
 
-        $this->streams->dispatch($read, $write);
+        if ($ready !== false && $ready > 0) {
+            $this->streams->dispatch($read, $write);
+        }
     }
 
     /** @psalm-suppress PropertyNotSetInConstructor virtual: computed by its get hook, nothing is stored */

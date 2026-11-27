@@ -5,93 +5,78 @@ declare(strict_types=1);
 namespace KaririCode\EventLoop\Fiber;
 
 /**
- * Per-Fiber scoped storage.
+ * A value per fiber: each fiber reading the same instance sees its own
+ * value, and code outside any fiber ({main}) has one more. Use it for
+ * context that must not leak between concurrent tasks — a trace id, a
+ * tenant, a log context.
  *
- * Associates a value with the currently running Fiber. Different
- * fibers see different values for the same FiberLocal instance.
- * The {main} context has its own separate storage.
- *
- * Use cases: trace IDs, logging context, request-scoped state,
- * tenant isolation in async multi-tenant servers.
- *
- * Revolt added FiberLocal in v1.1. KaririCode goes further by
- * providing a typed generic interface and initializer callbacks.
- *
- * Usage:
- *   $traceId = new FiberLocal(fn() => Uuid::uuid4()->toString());
- *
- *   async(function() use ($traceId) {
- *       echo $traceId->get(); // auto-initialized per fiber
- *   });
- *
- * Preconditions: each fiber sees its own value and code outside any fiber
- * has one more; the initializer, when given, runs on a fiber's first get(),
- * and a value lives as long as its fiber.
+ * Preconditions: the initializer, when given, runs on a fiber's first
+ * current() and must not throw; a fiber's value lives as long as the fiber
+ * (a WeakMap keeps it).
  *
  * Thread-safety: share one instance freely: isolation is per fiber, not per
  * instance.
  *
- * @since 4.0.0
+ * Side effects: current() may run the initializer; assign() and clear()
+ * change the current fiber's value only.
  *
- * @template TValue
+ * Example:
+ *
+ *     use KaririCode\EventLoop\Fiber\FiberLocal;
+ *
+ *     $traceId = new FiberLocal(static fn (): string => bin2hex(random_bytes(8)));
+ *     (new \Fiber(static fn () => $logger->info('handled', ['trace' => $traceId->current()])))->start();
+ *
+ * References: ADR-003 (Fiber-Based Suspension API); PHP manual, WeakMap.
+ *
+ * @see https://www.php.net/manual/en/class.weakmap.php
+ *
+ * @since 4.0.0
  */
 final class FiberLocal
 {
-    /**
-     * WeakMap<Fiber, TValue> for fiber-scoped values.
-     * {main} context is stored separately since there's no Fiber object for it.
-     *
-     * @var \WeakMap<object, mixed> keyed by Fiber
-     */
+    /** @var \WeakMap<object, mixed> Values by fiber */
     private \WeakMap $fiberValues;
 
-    private mixed $mainValue;
+    private mixed $mainValue = null;
+
     private bool $mainInitialized = false;
 
-    /** @var (\Closure(): TValue)|null */
+    /** @var (\Closure(): mixed)|null */
     private readonly ?\Closure $initializer;
 
     /**
-     * @param (callable(): TValue)|null $initializer Called once per fiber on first access
+     * @param (callable(): mixed)|null $initializer Called once per fiber on first access
      */
     public function __construct(?callable $initializer = null)
     {
         $this->fiberValues = new \WeakMap();
         $this->initializer = $initializer !== null ? $initializer(...) : null;
-        $this->mainValue = null;
     }
 
-    /**
-     * Get the value for the current fiber.
-     *
-     * @return TValue
-     */
-    public function get(): mixed
+    /** The current fiber's value, initialised on first access. */
+    public function current(): mixed
     {
         $fiber = \Fiber::getCurrent();
 
         if ($fiber === null) {
             if (!$this->mainInitialized) {
-                $this->mainValue = $this->initializer !== null ? ($this->initializer)() : null;
+                $this->mainValue = $this->initial();
                 $this->mainInitialized = true;
             }
 
             return $this->mainValue;
         }
 
-        if (!isset($this->fiberValues[$fiber])) {
-            $this->fiberValues[$fiber] = $this->initializer !== null ? ($this->initializer)() : null;
+        if (!$this->fiberValues->offsetExists($fiber)) {
+            $this->fiberValues[$fiber] = $this->initial();
         }
 
         return $this->fiberValues[$fiber];
     }
 
-    /**
-     * Set the value for the current fiber.
-     *
-     * @param TValue $value
-     */
-    public function set(mixed $value): void
+    /** Replace the current fiber's value. */
+    public function assign(mixed $value): void
     {
         $fiber = \Fiber::getCurrent();
 
@@ -105,23 +90,15 @@ final class FiberLocal
         $this->fiberValues[$fiber] = $value;
     }
 
-    /**
-     * Whether a value has been set for the current fiber.
-     */
+    /** Whether the current fiber has a value, set or initialised. */
     public function isInitialized(): bool
     {
         $fiber = \Fiber::getCurrent();
 
-        if ($fiber === null) {
-            return $this->mainInitialized;
-        }
-
-        return isset($this->fiberValues[$fiber]);
+        return $fiber === null ? $this->mainInitialized : $this->fiberValues->offsetExists($fiber);
     }
 
-    /**
-     * Clear the value for the current fiber.
-     */
+    /** Forget the current fiber's value; the next current() initialises it again. */
     public function clear(): void
     {
         $fiber = \Fiber::getCurrent();
@@ -134,5 +111,10 @@ final class FiberLocal
         }
 
         unset($this->fiberValues[$fiber]);
+    }
+
+    private function initial(): mixed
+    {
+        return $this->initializer !== null ? ($this->initializer)() : null;
     }
 }

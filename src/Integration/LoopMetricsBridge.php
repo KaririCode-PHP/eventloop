@@ -9,34 +9,29 @@ use KaririCode\EventLoop\Contract\EventLoop;
 use KaririCode\EventLoop\Fiber\Suspension;
 
 /**
- * EventLoop decorator that publishes watcher gauges to a MetricsCollector.
- *
- * Implements the full EventLoop contract, so it can be passed anywhere a
- * loop is expected (Async Deferred, Queue EventLoopWorker, ...) and every
- * registration made through it is counted. Callback IDs are tracked per
- * watcher kind, which keeps the gauges exact when one-shot timers fire,
- * on cancel()/cancelTimer() and on stream or signal removal.
+ * An EventLoop decorator that publishes watcher gauges and counters to a
+ * kariricode/async-primitives MetricsCollector, so a worker reports how
+ * many timers, streams and signals it watches. Pass it wherever the loop
+ * would go; every registration made through it is counted.
  *
  * Published metrics:
- *   eventloop.timer.active          gauge   — pending one-shot + periodic timers
- *   eventloop.stream.active         gauge   — registered stream watchers
- *   eventloop.signal.active         gauge   — registered signal watchers
- *   eventloop.callback.registered   counter — every callback registration
- *   eventloop.run.started           counter — run() invocations
  *
- * Gauges count registered watchers, including disabled ones. Callbacks
- * registered directly on the inner loop are not visible here.
- *
- * Bridge: EventLoop → AsyncPrimitives (suggest dependency).
+ *     eventloop.timer.active          gauge    pending delays and repeats
+ *     eventloop.stream.active         gauge    stream callbacks
+ *     eventloop.signal.active         gauge    signal callbacks
+ *     eventloop.callback.registered   counter  every registration
+ *     eventloop.run.started           counter  run() calls
  *
  * Preconditions: the gauges are exact only when every registration and
- * cancellation goes through the bridge: code that holds the inner loop and
- * registers there is not counted.
+ * cancellation goes through the bridge; they count registered callbacks,
+ * disabled ones included, and a delay leaves its gauge when it runs. A
+ * stream callback the inner loop cancels because its stream was closed
+ * stays counted until cancel() is called through the bridge.
  *
  * Thread-safety: wraps one loop; use it wherever that loop would be used.
  *
- * Side effects: forwards every call to the wrapped loop and keeps gauges and
- * counters of timers, streams and signals in its MetricsCollector.
+ * Side effects: forwards every call to the wrapped loop and writes gauges
+ * and counters to its MetricsCollector.
  *
  * Example:
  *
@@ -47,11 +42,16 @@ use KaririCode\EventLoop\Fiber\Suspension;
  *     $metrics = new InMemoryMetricsCollector();
  *     $loop = new LoopMetricsBridge(LoopFactory::create(), $metrics); // the same EventLoop contract, with gauges
  *
+ * References: ADR-012 (Metrics through kariricode/async-primitives);
+ * ADR-011 (One Name per Operation); Prometheus, "Metric and label naming".
+ *
+ * @see https://prometheus.io/docs/practices/naming/
+ *
  * @since 4.1.0
  */
 final class LoopMetricsBridge implements EventLoop
 {
-    /** @var array<string, true> */
+    /** @var array<string, true> Delays and repeats by callback id */
     private array $timers = [];
 
     /** @var array<string, true> */
@@ -60,18 +60,10 @@ final class LoopMetricsBridge implements EventLoop
     /** @var array<string, true> */
     private array $signals = [];
 
-    /** @var array<string, true> addRead/addWrite registrations keyed "r:{id}" / "w:{id}" */
-    private array $streamRefs = [];
-
-    /** @var array<int, int> signal number => listeners added via addSignal() */
-    private array $signalListeners = [];
-
     public function __construct(
         private readonly EventLoop $loop,
         private readonly MetricsCollector $metrics,
     ) {}
-
-    // ── Lifecycle ────────────────────────────────────────────────────────
 
     #[\Override]
     public function run(): void
@@ -92,24 +84,21 @@ final class LoopMetricsBridge implements EventLoop
         return $this->loop->isRunning();
     }
 
-    // ── Timers ───────────────────────────────────────────────────────────
-
     #[\Override]
     public function delay(float $seconds, callable $callback): string
     {
-        return $this->trackOneShot(
-            fn(callable $wrapped): string => $this->loop->delay($seconds, $wrapped),
-            $callback,
-        );
-    }
+        /** @var string|null $callbackId assigned right after registration; a delay never runs synchronously */
+        $callbackId = null;
+        $callbackId = $this->loop->delay($seconds, function () use (&$callbackId, $callback): void {
+            if ($callbackId !== null) {
+                unset($this->timers[$callbackId]);
+                $this->publish();
+            }
 
-    #[\Override]
-    public function addTimer(float $seconds, callable $callback): string
-    {
-        return $this->trackOneShot(
-            fn(callable $wrapped): string => $this->loop->addTimer($seconds, $wrapped),
-            $callback,
-        );
+            $callback();
+        });
+
+        return $this->track($this->timers, $callbackId);
     }
 
     #[\Override]
@@ -117,22 +106,6 @@ final class LoopMetricsBridge implements EventLoop
     {
         return $this->track($this->timers, $this->loop->repeat($interval, $callback));
     }
-
-    #[\Override]
-    public function addPeriodicTimer(float $interval, callable $callback): string
-    {
-        return $this->track($this->timers, $this->loop->addPeriodicTimer($interval, $callback));
-    }
-
-    #[\Override]
-    public function cancelTimer(string $timerId): void
-    {
-        $this->loop->cancelTimer($timerId);
-        unset($this->timers[$timerId]);
-        $this->publish();
-    }
-
-    // ── Deferred Callbacks ───────────────────────────────────────────────
 
     #[\Override]
     public function defer(callable $callback): string
@@ -150,110 +123,22 @@ final class LoopMetricsBridge implements EventLoop
     }
 
     #[\Override]
-    public function futureTick(callable $callback): void
-    {
-        $this->metrics->increment('eventloop.callback.registered');
-        $this->loop->futureTick($callback);
-    }
-
-    // ── Streams ──────────────────────────────────────────────────────────
-
-    /**
-     * @param resource $stream
-     */
-    #[\Override]
     public function onReadable($stream, callable $callback): string
     {
         return $this->track($this->streams, $this->loop->onReadable($stream, $callback));
     }
 
-    /**
-     * @param resource $stream
-     */
     #[\Override]
     public function onWritable($stream, callable $callback): string
     {
         return $this->track($this->streams, $this->loop->onWritable($stream, $callback));
     }
 
-    /**
-     * @param resource $stream
-     */
-    #[\Override]
-    public function addReadStream($stream, callable $callback): void
-    {
-        $this->loop->addReadStream($stream, $callback);
-        $this->streamRefs['r:' . get_resource_id($stream)] = true;
-        $this->metrics->increment('eventloop.callback.registered');
-        $this->publish();
-    }
-
-    /**
-     * @param resource $stream
-     */
-    #[\Override]
-    public function addWriteStream($stream, callable $callback): void
-    {
-        $this->loop->addWriteStream($stream, $callback);
-        $this->streamRefs['w:' . get_resource_id($stream)] = true;
-        $this->metrics->increment('eventloop.callback.registered');
-        $this->publish();
-    }
-
-    /**
-     * @param resource $stream
-     */
-    #[\Override]
-    public function removeReadStream($stream): void
-    {
-        $this->loop->removeReadStream($stream);
-        unset($this->streamRefs['r:' . get_resource_id($stream)]);
-        $this->publish();
-    }
-
-    /**
-     * @param resource $stream
-     */
-    #[\Override]
-    public function removeWriteStream($stream): void
-    {
-        $this->loop->removeWriteStream($stream);
-        unset($this->streamRefs['w:' . get_resource_id($stream)]);
-        $this->publish();
-    }
-
-    // ── Signals ──────────────────────────────────────────────────────────
-
     #[\Override]
     public function onSignal(int $signal, callable $callback): string
     {
         return $this->track($this->signals, $this->loop->onSignal($signal, $callback));
     }
-
-    #[\Override]
-    public function addSignal(int $signal, callable $callback): void
-    {
-        $this->loop->addSignal($signal, $callback);
-        $this->signalListeners[$signal] = ($this->signalListeners[$signal] ?? 0) + 1;
-        $this->metrics->increment('eventloop.callback.registered');
-        $this->publish();
-    }
-
-    #[\Override]
-    public function removeSignal(int $signal, callable $callback): void
-    {
-        $this->loop->removeSignal($signal, $callback);
-
-        if (($this->signalListeners[$signal] ?? 0) <= 1) {
-            unset($this->signalListeners[$signal]);
-        } else {
-            --$this->signalListeners[$signal];
-        }
-
-        $this->publish();
-    }
-
-    // ── Callback Control ─────────────────────────────────────────────────
 
     #[\Override]
     public function cancel(string $callbackId): void
@@ -287,7 +172,6 @@ final class LoopMetricsBridge implements EventLoop
         $this->loop->reference($callbackId);
     }
 
-    /** @return Suspension<mixed> */
     #[\Override]
     public function createSuspension(): Suspension
     {
@@ -295,14 +179,10 @@ final class LoopMetricsBridge implements EventLoop
     }
 
     #[\Override]
-    public function setErrorHandler(?callable $handler): void
+    public function handleErrorsWith(?callable $handler): void
     {
-        $this->loop->setErrorHandler($handler);
+        $this->loop->handleErrorsWith($handler);
     }
-
-    // ── Gauges ───────────────────────────────────────────────────────────
-
-    // ── Tracking ─────────────────────────────────────────────────────────
 
     /**
      * @param array<string, true> $registry
@@ -316,49 +196,10 @@ final class LoopMetricsBridge implements EventLoop
         return $callbackId;
     }
 
-    /**
-     * Register a one-shot timer whose gauge entry is removed when it fires.
-     *
-     * @param \Closure(callable): string $register
-     */
-    private function trackOneShot(\Closure $register, callable $callback): string
-    {
-        /** @var string|null $timerId assigned right after registration; the loop never fires synchronously */
-        $timerId = null;
-
-        $wrapped = function (mixed ...$arguments) use (&$timerId, $callback): void {
-            if ($timerId !== null) {
-                unset($this->timers[$timerId]);
-                $this->publish();
-            }
-
-            $callback(...$arguments);
-        };
-
-        $timerId = $register($wrapped);
-
-        return $this->track($this->timers, $timerId);
-    }
-
     private function publish(): void
     {
-        $this->metrics->gauge('eventloop.timer.active', $this->activeTimers);
-        $this->metrics->gauge('eventloop.stream.active', $this->activeStreams);
-        $this->metrics->gauge('eventloop.signal.active', $this->activeSignals);
-    }
-
-    /** @psalm-suppress PropertyNotSetInConstructor virtual: computed by its get hook, nothing is stored */
-    public int $activeSignals {
-        get => count($this->signals) + array_sum($this->signalListeners);
-    }
-
-    /** @psalm-suppress PropertyNotSetInConstructor virtual: computed by its get hook, nothing is stored */
-    public int $activeStreams {
-        get => count($this->streams) + count($this->streamRefs);
-    }
-
-    /** @psalm-suppress PropertyNotSetInConstructor virtual: computed by its get hook, nothing is stored */
-    public int $activeTimers {
-        get => count($this->timers);
+        $this->metrics->gauge('eventloop.timer.active', \count($this->timers));
+        $this->metrics->gauge('eventloop.stream.active', \count($this->streams));
+        $this->metrics->gauge('eventloop.signal.active', \count($this->signals));
     }
 }
