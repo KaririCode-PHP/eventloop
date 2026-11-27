@@ -1,111 +1,251 @@
-# SPEC-001: EventLoop Contract
+# SPEC-001 — Event Loop Contract
 
-**Version:** 4.1.0
-**Date:** 2026-03-01
+**Version:** 4.2.0
+**Date:** 2026-11-27
 **Status:** Normative
-**Implements:** ARFA 1.3 P4 (Protocol Agnosticism)
+**Implements:** ARFA 1.3 P4 (Protocol Agnosticism); ADR-001 to ADR-004,
+ADR-006 to ADR-008, ADR-010 to ADR-012
 
-## 1. Overview
+This specification replaces SPEC-001 to SPEC-005 of the 4.1 line. The key
+words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 
-The `EventLoop` contract defines the public API for non-blocking I/O multiplexing. All application code MUST depend on this contract, never on concrete implementations.
+## 1. Scope
 
-## 2. Method Groups
+kariricode/eventloop runs callbacks on one thread when their time comes:
+one-shot and periodic timers, stream readiness, POSIX signals, deferred
+callbacks and microtasks. Fibers wait on it through suspensions, and
+operations stop cooperatively through cancellation tokens. Application code
+MUST depend on the `EventLoop` contract (§3), never on `LoopDriver` or an
+adapter.
 
-### 2.1 Lifecycle
+## 2. Types
 
-| Method | Behavior |
-|--------|----------|
-| `run()` | Blocks until `stop()` is called or no active work remains. Re-entrant from `{main}` via `Suspension`. |
-| `stop()` | Signals the loop to exit after the current tick completes. Idempotent. |
-| `isRunning()` | Returns `true` between `run()` entry and exit. |
+| Namespace | Type | Role |
+|---|---|---|
+| `Contract` | `EventLoop` | The loop's public API (§3–§9) |
+| `Contract` | `LoopAdapter` | The I/O backend SPI (§12) |
+| (root) | `LoopDriver` | The `EventLoop` implementation |
+| (root) | `LoopFactory` | `create()`: a `LoopDriver` on the native adapter |
+| `Adapter` | `LoopBackend` | An adapter with the watchers it drives |
+| `Adapter` | `NativeAdapter` | The adapter on `stream_select()` and `usleep()` |
+| `Timer` | `TimerScheduler` | Timers on the monotonic clock, in due order |
+| `Timer` | `TimerEntry` | One scheduled firing (internal) |
+| `Stream` | `StreamWatcher` | Readable and writable watchers, keyed by callback id |
+| `Signal` | `SignalWatcher` | Signal watchers, dispatched on the loop |
+| `Callback` | `CallbackRegistry` | Every callback and its two flags (internal) |
+| `Callback` | `CallbackEntry` | One registered callback (internal) |
+| `Callback` | `CallbackType` | What triggers a callback; prefixes its id |
+| `Fiber` | `Suspension` | A single-use wait (§10) |
+| `Fiber` | `FiberLocal` | A value per fiber (§10.4) |
+| `Cancellation` | `CancellationSource` | Cancels its token (§11) |
+| `Cancellation` | `CancellationToken` | What operations check and subscribe to |
+| `Cancellation` | `CompositeCancellation` | Cancelled when any of its tokens is |
+| `Cancellation` | `TimeoutCancellation` | Cancelled when a time runs out |
+| `Integration` | `LoopMetricsBridge` | An `EventLoop` decorator that writes metrics (§13) |
+| `Exception` | `EventLoopCode` | The EL codes 2000–2499 (§14) |
+| `Exception` | `LoopMisuseException` | Configuration family |
+| `Exception` | `UnknownCallbackException` | NotFound family |
+| `Exception` | `InvalidStreamException` | Configuration family |
+| `Exception` | `UnsupportedSignalException` | Configuration family |
+| `Exception` | `CancelledException` | Runtime family |
 
-**INV-001:** `run()` MUST drain microtasks before each tick.
-**INV-002:** The loop MUST terminate when `hasActiveWork()` returns `false` and no microtasks are pending.
+The public API is every type and member not marked `@internal`.
 
-### 2.2 Timers
+## 3. Lifecycle
 
-| Method | Returns | Alias |
-|--------|---------|-------|
-| `delay(float $seconds, callable $callback)` | `string` callback ID | Primary |
-| `repeat(float $interval, callable $callback)` | `string` callback ID | Primary |
-| `addTimer(float, callable)` | `string` | Alias → `delay()` |
-| `addPeriodicTimer(float, callable)` | `string` | Alias → `repeat()` |
-| `cancelTimer(string $timerId)` | `void` | Alias → `cancel()` |
+- `run()` MUST throw `LoopMisuseException` 2004 when the loop is already
+  running; it is not reentrant.
+- Each iteration of `run()` drains the microtasks, runs one adapter tick
+  (§9) with a wait of at most 50 ms, and cancels the callbacks of watched
+  streams that were closed. `run()` returns when no callback is both enabled
+  and referenced and no microtask is queued, or after `stop()`.
+- With nothing registered, `run()` MUST return without waiting.
+- Microtasks queued before `run()` returns MUST run before it returns.
+- `stop()` ends `run()` once the current tick is over; the rest of that tick
+  still runs. Called when the loop is not running, it does nothing.
+- `isRunning()` is true from the start of `run()` until it returns.
 
-**INV-003:** `delay()` callbacks MUST fire exactly once, then self-cancel from the registry.
-**INV-004:** `repeat()` callbacks MUST fire at each interval until explicitly cancelled.
-**INV-005:** Timer resolution is subject to tick granularity (default 50 ms). Sub-millisecond precision is not guaranteed.
+## 4. Timers
 
-### 2.3 Immediate Callbacks
+- `delay($seconds, $callback)` runs `$callback` once, `$seconds` from now;
+  `repeat($interval, $callback)` runs it every `$interval` seconds until it
+  is cancelled. Both MUST refuse a negative, infinite or NAN time with
+  `LoopMisuseException` 2100 and leave nothing registered.
+- Times are measured on the monotonic clock (`hrtime()`); a change of the
+  wall clock MUST NOT move a timer.
+- Timers fire in due order and, for the same due time, in the order they
+  were scheduled. A periodic timer fires at most once per tick; with
+  interval 0 it fires once per tick.
+- A delay MUST be unregistered before its callback runs: `cancel()` of its
+  own id inside the callback is a no-op.
+- Timer callbacks receive no arguments.
 
-| Method | Returns | Semantics |
-|--------|---------|-----------|
-| `defer(callable)` | `string` callback ID | Executes before I/O poll on next tick |
-| `queue(callable)` | `void` | Executes as microtask within current tick |
-| `futureTick(callable)` | `void` | Alias → `defer()` (ReactPHP compat) |
+## 5. Deferred callbacks and microtasks
 
-**INV-006:** `defer()` callbacks MUST execute before any I/O poll in the next tick.
-**INV-007:** `queue()` callbacks MUST execute before the next `adapter.tick()` call.
-**INV-008:** `defer()` callbacks are one-shot — they self-cancel after execution.
+- `defer($callback)` runs `$callback` once on the next tick, before the wait
+  for I/O. Callbacks deferred while deferred callbacks run wait for the next
+  tick; a tick that has deferred callbacks queued when it reaches its wait
+  MUST NOT wait for I/O (§9).
+- `queue($callback)` queues a microtask: it runs right after the callback
+  that queued it returns (or throws), before anything else; microtasks a
+  microtask queues run in the same drain. A microtask has no id and cannot
+  be cancelled.
+- A deferred callback disabled after it was queued MUST NOT run; enabling
+  it queues it again for the next tick.
 
-### 2.4 Streams
+## 6. Streams
 
-| Method | Returns | Semantics |
-|--------|---------|-----------|
-| `onReadable($stream, callable)` | `string` callback ID | Fires when data is available |
-| `onWritable($stream, callable)` | `string` callback ID | Fires when buffer space is available |
-| `addReadStream($stream, callable)` | `void` | Alias → `onReadable()` |
-| `addWriteStream($stream, callable)` | `void` | Alias → `onWritable()` |
-| `removeReadStream($stream)` | `void` | Cancels by resource handle |
-| `removeWriteStream($stream)` | `void` | Cancels by resource handle |
+- `onReadable($stream, $callback)` and `onWritable($stream, $callback)` run
+  `$callback($stream)` each time the stream can be read or written without
+  blocking. Both MUST refuse a value that is not an open stream resource
+  with `InvalidStreamException` 2200 and leave nothing registered.
+- Several callbacks MAY watch one stream; each has its own id.
+- A watched stream that is closed has its callbacks cancelled at the end of
+  the tick in which the loop sees it closed. A callback is never called with
+  a closed stream.
+- `enable()` of a stream callback whose stream was closed while it was
+  disabled MUST throw `InvalidStreamException` 2200; the callback stays
+  disabled.
+- Within one tick, readable callbacks run before writable ones.
+- The native adapter cannot watch descriptors numbered at or above
+  FD_SETSIZE (1024 on most builds) — a `stream_select()` limit (ADR-010).
 
-**INV-009:** Stream callbacks receive the stream resource as first argument.
-**INV-010:** Closing a resource locally MAY NOT invoke the callback. Callers MUST cancel watchers before closing resources.
+## 7. Signals
 
-### 2.5 Signals
+- `onSignal($signal, $callback)` runs `$callback($signal)` on the loop, after
+  the process receives `$signal`, never inside the pcntl handler. A signal
+  received several times before the loop dispatches it runs its callbacks
+  once.
+- It MUST refuse every signal without ext-pcntl (`UnsupportedSignalException`
+  2300), and SIGKILL, SIGSTOP and numbers outside the platform's range with
+  2301, leaving nothing registered.
+- The first callback for a signal installs the loop's handler; when the last
+  one is cancelled or disabled, the handler that was there before is put
+  back. Asynchronous signals are never turned on.
+- Signal handlers are process-wide: one loop per process watches signals
+  (ADR-007).
 
-| Method | Returns |
-|--------|---------|
-| `onSignal(int $signal, callable)` | `string` callback ID |
-| `addSignal(int, callable)` | `void` (ReactPHP compat) |
-| `removeSignal(int, callable)` | `void` |
+## 8. Callback ids and their management
 
-**INV-011:** Signal handling degrades to no-op when ext-pcntl is unavailable.
+- Every registration returns an id `{type}_{n}`, where `type` is a
+  `CallbackType` value (`delay`, `repeat`, `defer`, `readable`, `writable`,
+  `signal`) and `n` counts the loop's registrations from 1.
+- A callback is enabled and referenced when registered. The loop is alive
+  while at least one callback is both.
 
-### 2.6 Unified Callback Management
+  | Operation | Effect | Unknown id |
+  |---|---|---|
+  | `cancel($id)` | Removes the callback for good | ignored |
+  | `disable($id)` | Takes it off its watcher; it neither runs nor keeps the loop alive | ignored |
+  | `enable($id)` | Puts it back; a delay starts its full delay again | `UnknownCallbackException` 2050 |
+  | `unreference($id)` | It still runs but does not keep the loop alive | ignored |
+  | `reference($id)` | It keeps the loop alive again (the default) | `UnknownCallbackException` 2050 |
 
-| Method | Behavior |
-|--------|----------|
-| `cancel(string $id)` | Permanent removal. No-op if ID is unknown. |
-| `disable(string $id)` | Pause without removal. Callback remains registered. |
-| `enable(string $id)` | Resume a disabled callback. |
-| `unreference(string $id)` | Callback no longer keeps the loop alive. |
-| `reference(string $id)` | Callback keeps the loop alive (default). |
+- One-shot callbacks (delay, defer) are unregistered before they run, and
+  stream callbacks when their stream is closed (§6); that is why the
+  operations that release a callback ignore an unknown id.
 
-**INV-012:** `cancel()` on an unknown ID MUST NOT throw. It is a no-op.
-**INV-013:** `disable()/enable()/unreference()/reference()` on an unknown ID MUST throw `InvalidCallbackException`.
+## 9. One tick
 
-### 2.7 Fiber Integration
+The native adapter's `tick($maxWait)` runs, in this order:
 
-| Method | Returns |
-|--------|---------|
-| `createSuspension()` | `Suspension` wired to `run()` and `stop()` |
+1. the callbacks deferred before the tick began;
+2. the timers due now;
+3. the pending signals;
+4. a wait of `0` when deferred callbacks are queued, otherwise of at most
+   the time to the next timer and at most `$maxWait`; no wait when no timer,
+   stream or signal is watched. With streams watched the wait is
+   `stream_select()`, otherwise `usleep()`, which a signal ends early;
+5. the pending signals again.
 
-**INV-014:** Each call to `createSuspension()` MUST return a new `Suspension` instance.
+`stream_select()` runs under a scoped error handler instead of `@`; an
+interrupted select ends the wait and is not retried (ADR-006).
 
-### 2.8 Error Handling
+## 10. Fibers
 
-| Method | Behavior |
-|--------|----------|
-| `setErrorHandler(?callable)` | Install or clear the global error handler. |
+### 10.1 Suspension
 
-**INV-015:** If an error handler is set, callback exceptions MUST be caught and forwarded to the handler. The loop MUST continue.
-**INV-016:** If no error handler is set, callback exceptions MUST propagate through `run()`.
+`createSuspension()` returns a new single-use `Suspension`.
 
-## 3. Callback ID Format
+| Called in | `suspend()` | `resume($value)` / `throw($e)` |
+|---|---|---|
+| a fiber | parks the fiber | continues the fiber at once, inside the caller |
+| {main} | runs the loop until resumed | stops the loop; `suspend()` returns or throws |
 
-All callback IDs follow the pattern: `{type}_{counter}` where type is one of: `defer`, `delay`, `repeat`, `readable`, `writable`, `signal`, `microtask`.
+### 10.2 States
 
-## 4. Thread Safety
+`waiting → suspended → settled → delivered`, or `waiting → settled →
+delivered` when `resume()` or `throw()` comes first; `suspend()` then returns
+or throws at once.
 
-The `EventLoop` contract is NOT thread-safe. All calls MUST originate from the same thread/fiber that called `run()`. Swoole coroutines within the same event loop are safe.
+### 10.3 Misuse
+
+| Situation | Code |
+|---|---|
+| `resume()` or `throw()` on a settled suspension | 2000 |
+| `suspend()` on a suspension that is suspended or was used | 2001 |
+| `suspend()` in {main} from inside a loop callback | 2002 |
+| the loop stops before a {main} suspension is settled | 2003 |
+
+### 10.4 FiberLocal
+
+`new FiberLocal($initializer = null)` keeps one value per fiber, and one for
+{main}. `current()` returns it, calling the initializer on first access in
+that fiber; `assign()` replaces it; `isInitialized()` tells whether it is
+set; `clear()` forgets it. Values are held in a `WeakMap` keyed by fiber and
+go when the fiber does.
+
+## 11. Cancellation
+
+- `CancellationSource::cancel($reason = '')` cancels its token with
+  `CancelledException` 2400. `CancellationToken` offers `isCancelled()`,
+  `throwIfCancelled()`, `onCancel($listener)` (returns a subscription id; runs
+  at once if already cancelled) and `unsubscribe($id)`.
+- The first cancellation wins. Cancelling runs every listener, in
+  subscription order, even when one throws, then rethrows the first
+  throwable.
+- `new CompositeCancellation(...$tokens)` needs at least two tokens
+  (`LoopMisuseException` 2450); its token is cancelled with the exception of
+  the first source token cancelled, at once if one already is. `dispose()`
+  unsubscribes from the sources.
+- `new TimeoutCancellation($loop, $seconds)` cancels its token with
+  `CancelledException` 2401 when the time runs out. Its timer is
+  unreferenced, so it never keeps `run()` alive; `dispose()` cancels the
+  timer and leaves the token as it is.
+
+## 12. Adapter SPI
+
+A `LoopAdapter` has a `$name`, a `tick(float $maxWait): void` that runs one
+tick as in §9, and `enqueueTick(callable)`, which queues a callback for the
+next tick. `LoopBackend` pairs an adapter with the `TimerScheduler`,
+`StreamWatcher` and `SignalWatcher` it drives; `new LoopDriver($backend)`
+registers callbacks on those same watchers. `LoopBackend::native()` builds
+the native adapter. Other adapters belong in their own packages (ADR-010).
+
+## 13. Metrics
+
+`new LoopMetricsBridge($loop, $metrics)` forwards the 17 contract methods to
+`$loop` and writes to a kariricode/async-primitives `MetricsCollector`:
+
+| Metric | Type | Value |
+|---|---|---|
+| `eventloop.timer.active` | gauge | delays and repeats registered through the bridge and not yet run or cancelled |
+| `eventloop.stream.active` | gauge | stream callbacks registered through the bridge |
+| `eventloop.signal.active` | gauge | signal callbacks registered through the bridge |
+| `eventloop.callback.registered` | counter | registrations |
+| `eventloop.run.started` | counter | `run()` calls |
+
+## 14. Exceptions
+
+Every exception implements one kariricode/contract family and extends the
+matching kariricode/exception base; its code is an `EventLoopCode` case
+from block 2000–2499 (prefix EL). The table of codes is ADR-008's. Without
+an error handler (`handleErrorsWith()`), an exception thrown by a callback
+leaves `run()`; with one, the handler receives it and the loop goes on, and
+an exception the handler throws leaves `run()`.
+
+## 15. Process model
+
+One loop per process or worker, driven from one thread and passed
+explicitly; there is no process-wide loop (ADR-007). None of the types is
+safe to share between threads.

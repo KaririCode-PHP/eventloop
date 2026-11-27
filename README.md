@@ -1,29 +1,12 @@
-# KaririCode\EventLoop
+# KaririCode EventLoop
 
-> Part of the KaririCode Framework — ARFA 1.3, Spec V4.0 (conformance level 1).
+An event loop for PHP 8.4: timers, stream readiness, signals, deferred
+callbacks and microtasks, fiber suspensions and cooperative cancellation,
+behind one `EventLoop` contract. It runs on `stream_select()`, with no
+extension required; ext-pcntl adds signal watchers. kariricode/async
+builds its promises on it.
 
-Event loop for PHP 8.4: timers, stream and signal watchers, fiber-aware
-suspensions and cooperative cancellation, behind one `EventLoop` contract.
-The native adapter uses `stream_select()`; a Swoole adapter is used when the
-extension (5.0 or later) is loaded.
-
-## Why KaririCode\EventLoop
-
-- **One callback registry** — every watcher gets an ID that can be
-  cancelled, disabled, re-enabled, referenced or unreferenced; `run()`
-  returns when only unreferenced watchers remain.
-- **Suspensions inside and outside fibers** — inside a fiber, `suspend()`
-  yields to the loop; in `{main}` it runs the loop until the suspension is
-  resumed.
-- **Cancellation as a value** — `CancellationSource`, `TimeoutCancellation`
-  and `CompositeCancellation` produce tokens that other components listen to.
-- **No runtime dependencies**, with an optional metrics decorator for
-  `kariricode/async-primitives`.
-
-### When not to use it
-
-If your application already runs on Revolt or ReactPHP, keep their loop:
-libraries of those ecosystems expect it.
+[![CI](https://github.com/KaririCode-PHP/eventloop/actions/workflows/ci.yml/badge.svg)](https://github.com/KaririCode-PHP/eventloop/actions/workflows/ci.yml)
 
 ## Installation
 
@@ -31,143 +14,213 @@ libraries of those ecosystems expect it.
 composer require kariricode/eventloop
 ```
 
-Optional: `ext-pcntl` for signal watchers, `ext-swoole` for the Swoole
-adapter, `kariricode/async-primitives` for `LoopMetricsBridge`.
+Requires PHP 8.4. Runtime dependencies: kariricode/contract,
+kariricode/exception and kariricode/async-primitives (for the metrics
+bridge). ext-pcntl is suggested: without it signal watchers are refused.
 
-## Quick Start
+## Quick start
 
 ```php
 use KaririCode\EventLoop\LoopFactory;
 
 $loop = LoopFactory::create(); // one per process or worker, passed to what needs it
 
-$loop->delay(0.5, static function (): void {
-    echo "half a second later\n";
-});
+$loop->defer(static fn () => print "first, on the next tick\n");
+$loop->delay(0.5, static fn () => print "half a second later\n");
 
-$tick = $loop->repeat(1.0, static fn () => print "tick\n");
-$loop->delay(3.5, static fn () => $loop->cancel($tick));
+$tick = $loop->repeat(0.2, static fn () => print "tick\n");
+$loop->delay(0.7, static fn () => $loop->cancel($tick));
 
-$loop->run(); // returns when no referenced watcher is left
+$loop->run(); // returns when no referenced callback is left, or after stop()
 ```
 
-There is no process-wide loop: state kept in statics leaks across requests
-on persistent runtimes (Spec V4.3.3 §12), so the loop is created once and
-passed explicitly. Type against `EventLoop` (the contract) for testability.
+There is no process-wide loop: static state outlives the request on
+persistent runtimes (Spec V4.3.3 §12), so the loop is created once and
+passed explicitly, typed as the `EventLoop` contract (ADR-007).
+
+## Callback ids
+
+Every registration returns an id, and the same five operations work for
+every kind of callback:
+
+```php
+$heartbeat = $loop->repeat(5.0, $sendHeartbeat);
+$loop->unreference($heartbeat); // runs while there is other work, never keeps run() alive alone
+
+$reader = $loop->onReadable($socket, $consume);
+$loop->disable($reader); // backpressure: it neither runs nor keeps the loop alive
+$loop->enable($reader);  // back on the watcher
+$loop->cancel($reader);  // removed for good
+```
+
+`cancel()`, `disable()` and `unreference()` ignore an unknown id — a delay
+or defer is unregistered before it runs, a stream callback when its stream
+is closed — while `enable()` and `reference()` throw
+`UnknownCallbackException` (2050).
+
+## Streams
+
+```php
+[$server, $client] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+stream_set_blocking($server, false);
+
+$loop->onReadable($server, static function ($stream): void {
+    echo fread($stream, 1024), "\n"; // "ping"
+    fclose($stream);                 // its callbacks are cancelled at the end of the tick
+});
+fwrite($client, 'ping');
+
+$loop->run();
+```
+
+Several callbacks may watch one stream. `stream_select()` cannot watch a
+descriptor numbered 1024 or above on most builds; ADR-010 explains the
+choice.
+
+## Signals
+
+```php
+$shutdown = $loop->onSignal(SIGTERM, static function (int $signal) use ($loop, &$shutdown): void {
+    echo "draining\n";       // on the loop, never inside the pcntl handler
+    $loop->cancel($shutdown); // the handler that was there before comes back
+});
+
+$loop->delay(0.1, static fn () => posix_kill(posix_getpid(), SIGTERM));
+$loop->run();
+```
+
+SIGKILL, SIGSTOP and numbers outside the platform's range are refused
+(2301), and so is every signal without ext-pcntl (2300).
 
 ## Suspensions
 
+A suspension lets a function wait for the loop and keep an ordinary
+signature:
+
 ```php
+// In {main}: suspend() runs the loop until resume() or throw()
 $suspension = $loop->createSuspension();
-
 $loop->delay(0.1, static fn () => $suspension->resume('socket ready'));
+echo $suspension->suspend(), "\n"; // "socket ready"
 
-echo $suspension->suspend(); // "socket ready"
+// In a fiber: suspend() parks the fiber, resume() continues it
+$fiber = new Fiber(static function () use ($loop): void {
+    $suspension = $loop->createSuspension();
+    $loop->delay(0.1, static fn () => $suspension->resume(42));
+    echo $suspension->suspend(), "\n"; // 42
+});
+$fiber->start();
+$loop->run();
 ```
+
+A suspension is single-use; one settled before `suspend()` returns at
+once. Code inside a loop callback suspends from a fiber: a suspension in
+{main} cannot run the loop from inside it (2002), and one the loop can no
+longer resume throws instead of returning null (2003).
 
 ## Cancellation
 
 ```php
 use KaririCode\EventLoop\Cancellation\CancellationSource;
+use KaririCode\EventLoop\Cancellation\CompositeCancellation;
+use KaririCode\EventLoop\Cancellation\TimeoutCancellation;
+use KaririCode\EventLoop\Exception\CancelledException;
 
-$source = new CancellationSource();
-$source->token->onCancel(static function (\Throwable $reason): void {
-    echo $reason->getMessage(); // "shutdown requested"
-});
+$shutdown = new CancellationSource();           // cancelled by the worker's SIGTERM callback, say
+$timeout = new TimeoutCancellation($loop, 0.2); // cancelled after 0.2 s; never keeps run() alive
+$either = new CompositeCancellation($shutdown->token, $timeout->token);
 
-$source->cancel('shutdown requested');
+$suspension = $loop->createSuspension();
+$either->token->onCancel(static fn (CancelledException $reason) => $suspension->throw($reason));
+$reply = $loop->delay(1.0, static fn () => $suspension->resume('reply')); // the slow operation
+
+try {
+    echo $suspension->suspend(), "\n";
+} catch (CancelledException $e) {
+    echo $e->getMessage(), "\n"; // [EL_2401] The operation was cancelled after 0.2s without finishing.
+} finally {
+    $loop->cancel($reply);
+    $timeout->dispose();
+    $either->dispose(); // unsubscribes from $shutdown, which lives on
+}
 ```
 
-`TimeoutCancellation($loop, 2.0)` cancels its token after two seconds.
+A cancelled token runs every listener, even when one throws, then rethrows
+the first failure.
 
 ## Metrics
 
-`Integration\LoopMetricsBridge` decorates any `EventLoop` and publishes the
-`eventloop.timer.active`, `eventloop.stream.active` and
-`eventloop.signal.active` gauges plus registration counters to an
-AsyncPrimitives `MetricsCollector`. It implements the full contract, so it can be
-passed wherever a loop is expected.
+```php
+use KaririCode\AsyncPrimitives\Monitor\InMemoryMetricsCollector;
+use KaririCode\EventLoop\Integration\LoopMetricsBridge;
+use KaririCode\EventLoop\LoopFactory;
 
-## Error Codes
+$metrics = new InMemoryMetricsCollector();
+$loop = new LoopMetricsBridge(LoopFactory::create(), $metrics); // the same EventLoop contract
 
-| Code | Exception | Factories |
-|---|---|---|
-| 2000 | `LoopNotRunningException` | `notRunning()` |
-| 2002 | `EventLoopException` | `suspensionAlreadyResumed()` |
-| 2050 | `InvalidCallbackException` | `notFound()` |
-| 2060 | `CancelledException` | `cancelled()` |
-| 2061 | `EventLoopException` | `invalidComposite()` |
-| 2200 | `InvalidStreamException` | `invalid()` |
-| 2400 | `AdapterUnavailableException` | `unavailable()` |
-
-Ranges: 2000–2009 lifecycle, 2050–2059 callbacks, 2060–2069 cancellation,
-2100–2199 timers, 2200–2299 streams, 2300–2399 signals, 2400–2499 adapters.
-
-## Ecosystem Position
-
-```
-kariricode/eventloop ◄── kariricode/async  (require)
-                     ◄── kariricode/queue  (suggest: EventLoopWorker, CancellationBridge)
-         └─────────► kariricode/async-primitives (suggest: LoopMetricsBridge)
+$loop->repeat(1.0, $flush);
+$metrics->snapshot()->gauges['eventloop.timer.active']; // 1
 ```
 
-## Architecture
-
-```
-src/
-├──               LoopDriver, LoopFactory
-├── Adapter/      AdapterFactory, LoopBackend, NativeAdapter, SwooleAdapter
-├── Callback/     CallbackEntry, CallbackRegistry, CallbackType
-├── Cancellation/ CancellationSource, CancellationToken, CompositeCancellation, TimeoutCancellation
-├── Contract/     EventLoop, LoopAdapter
-├── Exception/    AdapterUnavailableException, CancelledException, EventLoopException, InvalidCallbackException, InvalidStreamException, LoopMisuseException, LoopNotRunningException
-├── Fiber/        FiberLocal, Suspension
-├── Integration/  LoopMetricsBridge
-├── Signal/       SignalWatcher
-├── Stream/       StreamWatcher
-├── Timer/        TimerEntry, TimerScheduler
-```
-
-Design decisions: `docs/adr/`. Specifications: `docs/spec/SPEC-001` … `SPEC-005`.
+The bridge writes the gauges `eventloop.timer.active`,
+`eventloop.stream.active` and `eventloop.signal.active` and the counters
+`eventloop.callback.registered` and `eventloop.run.started`, counting what
+is registered through it (ADR-012).
 
 ## Errors
 
-Every exception implements exactly one family of `kariricode/contract`
-(Spec V4.3.3 §8.4): `Configuration` (6), `Runtime` (1), `NotFound` (1); codes stay in 2000–2499. Catch the family to
-decide a response or a retry: only `Runtime` failures may succeed when
-repeated, and the default retry predicate repeats nothing else.
+Every exception is final, implements one kariricode/contract family and
+carries a code from block 2000–2499 (prefix EL) of the ecosystem registry:
+
+| Code | Exception (family) | When |
+|---|---|---|
+| 2000 | `LoopMisuseException` (Configuration) | a suspension is resumed twice |
+| 2001 | `LoopMisuseException` (Configuration) | a suspension is suspended again or reused |
+| 2002 | `LoopMisuseException` (Configuration) | `suspend()` in {main} from inside a loop callback |
+| 2003 | `LoopMisuseException` (Configuration) | the loop stopped before a {main} suspension was resumed |
+| 2004 | `LoopMisuseException` (Configuration) | `run()` while the loop runs |
+| 2050 | `UnknownCallbackException` (NotFound) | `enable()` or `reference()` with an unknown id |
+| 2100 | `LoopMisuseException` (Configuration) | a negative, infinite or NAN time |
+| 2200 | `InvalidStreamException` (Configuration) | not an open stream |
+| 2300 | `UnsupportedSignalException` (Configuration) | a signal watcher without ext-pcntl |
+| 2301 | `UnsupportedSignalException` (Configuration) | SIGKILL, SIGSTOP or an out-of-range signal |
+| 2400 | `CancelledException` (Runtime) | a cancellation source was cancelled |
+| 2401 | `CancelledException` (Runtime) | a timeout cancellation ran out |
+| 2450 | `LoopMisuseException` (Configuration) | a composite cancellation with fewer than two tokens |
+
+Messages start with `[EL_<code>]` and never repeat input unquoted. Without
+an error handler, a callback's exception leaves `run()`;
+`handleErrorsWith($handler)` sends it to `$handler` instead.
 
 ## Development
 
-Tool configuration lives at the repository root (Spec V4.3.3 §31), and every
-quality-gate check is a Composer script (§29.1):
-
 ```bash
 composer install
-composer check       # PER-CS, PHPStan max, Psalm level 1, complexity, tests, conformance
-composer infection   # mutation testing, MSI >= 80% (needs pcov or xdebug)
-composer security    # composer audit --locked
-composer sbom        # CycloneDX 1.5 SBOM from composer.lock
+kcode init          # KaririCode Devkit 1.2.1: installs the pinned toolchain into .kcode/
+composer check      # style, PHPStan (max), Psalm (1), complexity, tests, mutation
+composer security   # composer audit (runtime and toolchain), secret scan
 ```
 
-- `composer.lock` is committed once `kariricode/contract` 2.11 and `kariricode/async-primitives` are published; until then Composer cannot resolve them.
-- Psalm runs at level 1 against a baseline of 21 known issues
-  (`psalm-baseline.xml`); the gate is met when the baseline is empty.
-- Types marked `@internal` are implementation details, outside the SemVer promise.
-- CI pins every action to a full commit SHA (`.github/workflows/ci.yml`).
+## Documentation
 
-## Metrics
-
-Measured on 2026-09-30 (PHP 8.4.23):
-
-| Item | Value |
+| Document | Topic |
 |---|---|
-| Source | 33 files, 2,796 non-blank lines |
-| Tests | 450 tests, 8060 assertions |
-| Static analysis | PHPStan level max: 0 errors · Psalm level 1: 21 baseline issues |
-| Runtime dependencies | none |
-| Error codes | 8 exception types/factories, range 2000–2499 |
+| [SPEC-001](docs/spec/SPEC-001-eventloop-contract.md) | the contract and its behaviour |
+| [ADR-001](docs/adr/ADR-001-composition-architecture.md) | composition: scheduler, watchers, adapter |
+| [ADR-002](docs/adr/ADR-002-unified-callback-registry.md) | one registry for every callback |
+| [ADR-003](docs/adr/ADR-003-fiber-suspension.md) | suspensions |
+| [ADR-004](docs/adr/ADR-004-cooperative-cancellation.md) | cancellation |
+| [ADR-005](docs/adr/ADR-005-global-loop-facade.md) | the global facade (superseded) |
+| [ADR-006](docs/adr/ADR-006-signals-eintr-error-handler.md) | signals, EINTR, the error handler |
+| [ADR-007](docs/adr/ADR-007-no-process-wide-loop.md) | no process-wide loop |
+| [ADR-008](docs/adr/ADR-008-exceptions-and-the-el-block.md) | exceptions, codes 2000–2499 |
+| [ADR-009](docs/adr/ADR-009-quality-gates-through-devkit.md) | quality gates |
+| [ADR-010](docs/adr/ADR-010-native-adapter-only.md) | the native adapter only |
+| [ADR-011](docs/adr/ADR-011-one-name-per-operation.md) | one name per operation |
+| [ADR-012](docs/adr/ADR-012-metrics-through-async-primitives.md) | metrics through kariricode/async-primitives |
+| [Quality report](docs/quality/QD-V433-COMPLIANCE.md) | Spec V4.3.3 gates and deviations |
+| [Security policy](SECURITY.md) | reporting, threat model |
 
 ## License
 
-MIT
+MIT. See [LICENSE](LICENSE).

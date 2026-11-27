@@ -1,41 +1,33 @@
-# ADR-005: Global Loop Singleton Facade
+# ADR-005 — Global Loop Singleton Facade
 
 **Status:** Superseded by ADR-007 (2026-10-01)
 **Date:** 2026-03-01
-**Related:** ADR-001
 
 ## Context
 
-Third-party libraries that depend on an event loop face a bootstrapping problem: they need a loop instance but cannot require it via constructor injection when used as standalone packages. Both Revolt (`EventLoop::delay()`) and ReactPHP (`Loop::addTimer()`) solve this with a global static accessor.
-
-KaririCode V4.0 required explicit instantiation (`new LoopDriver()`) and `$loop->run()`. This was correct for DI-first design but created friction for library authors.
+Libraries that need a loop could not receive one through a constructor when
+used standalone. Revolt (`EventLoop::delay()`) and ReactPHP (`Loop::get()`)
+answer with a global accessor.
 
 ## Decision
 
-Provide a `Loop` static facade that:
-
-1. Auto-creates a `LoopDriver` with the best adapter on first access
-2. Forwards all `EventLoop` contract methods as static calls
-3. Allows replacement via `setDriver()` (must not be running)
-4. Provides `reset()` for test isolation (marked `@internal`)
-
-### DI-First, Facade-Second
-
-The `Loop` facade is a convenience layer for composition roots and library code. Application code should prefer injecting the `EventLoop` contract via DI. The facade exists for interoperability, not as the primary API.
-
-### Single Instance Invariant
-
-Only one event loop can run per process (cooperative multitasking requires a single scheduler). `setDriver()` enforces this by throwing `LogicException` if the current driver is running.
-
-## Alternatives Considered
-
-1. **No global accessor** (V4.0 approach): Pure DI but breaks library interop. Rejected.
-2. **Service locator pattern**: More flexible but heavier. A static class is simpler and matches industry convention.
-3. **PSR interface for loop access**: No such PSR exists. Revolt's pattern is the de facto standard.
+A `Loop` static facade created a `LoopDriver` on first use, forwarded the
+contract's methods as static calls, let `setDriver()` replace it while not
+running and `reset()` clear it for tests.
 
 ## Consequences
 
-- Libraries can use `Loop::delay()` without requiring DI
-- `Loop::get()` returns `LoopDriver` (concrete), not `EventLoop` (contract) — intentional, as the facade is already non-portable
-- Test isolation via `Loop::reset()` in `tearDown()`
-- The private constructor prevents instantiation
+- Libraries could call `Loop::delay()` without dependency injection.
+- Every test needed `Loop::reset()` in its tear-down; the facade was mutable
+  static state, which Spec V4.3.3 §12 later prohibited (ADR-007).
+
+## Alternatives Considered
+
+- **No global accessor (4.0).** Rejected here; ADR-007 returned to it.
+- **A service locator.** Rejected: heavier than a static class.
+
+## References
+
+- ADR-007.
+- Revolt `EventLoop` facade.
+- https://github.com/revoltphp/event-loop

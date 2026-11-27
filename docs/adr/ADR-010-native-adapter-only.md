@@ -1,0 +1,47 @@
+# ADR-010 — The Native Adapter Only
+
+**Status:** Accepted
+**Date:** 2026-11-27
+
+## Context
+
+The 4.2 review shipped a Swoole adapter next to the native one and an
+adapter factory that chose between them by extension. The Swoole adapter
+waited with `Swoole\Coroutine::sleep()`, which fails outside a coroutine —
+and `run()` is called outside one — and it still polled streams with
+`stream_select()`, so it gave no Swoole I/O at all. CI has no Swoole, so
+none of it was tested.
+
+## Decision
+
+- Remove the Swoole adapter and the adapter factory. `LoopBackend::native()`
+  builds the one adapter, `NativeAdapter`, on `stream_select()` and
+  `usleep()`.
+- Keep `LoopAdapter` as a service-provider interface: an adapter is a
+  `tick()` that runs deferred callbacks, due timers and pending signals and
+  waits for stream readiness, plus `enqueueTick()`. `LoopBackend` pairs an
+  adapter with the watchers it drives, so `LoopDriver` cannot be given one
+  without the other.
+- Another backend (ext-uv, ext-ev, Swoole) is a separate package that
+  implements `LoopAdapter` and is tested where its extension exists.
+
+## Consequences
+
+- Everything in this package runs and is tested on stock PHP.
+- `stream_select()` cannot watch a descriptor numbered FD_SETSIZE or above
+  (1024 on most builds), so a process with more open descriptors than that
+  needs an adapter on epoll or kqueue, which this package does not provide.
+
+## Alternatives Considered
+
+- **Fix the Swoole adapter.** Rejected: a correct one replaces the scheduler
+  with Swoole's own and needs its own test matrix; it belongs in its own
+  package.
+- **Drop the adapter interface too.** Rejected: it costs nothing, and it is
+  the seam an epoll or uv adapter needs.
+
+## References
+
+- PHP manual, `stream_select()`.
+- ADR-001.
+- https://www.php.net/manual/en/function.stream-select.php

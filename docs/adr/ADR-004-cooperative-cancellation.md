@@ -1,71 +1,53 @@
-# ADR-004: Cooperative Cancellation System
+# ADR-004 — Cooperative Cancellation System
 
-**Status:** Accepted
+**Status:** Accepted (amended 2026-11-27)
 **Date:** 2026-03-01
-**Related:** ADR-003, SPEC-003
 
 ## Context
 
-Long-running async operations (database queries, HTTP requests, file processing) need cancellation for two scenarios:
-
-1. **Timeout**: Operation exceeds a deadline.
-2. **User/signal abort**: External event (SIGTERM, user cancel) should propagate to all in-flight operations.
-
-Neither Revolt nor ReactPHP provide cancellation at the event loop layer. Amp v3 has `Cancellation` at the Future level, but it is not a loop primitive and cannot compose with arbitrary operations.
+Long operations need to stop on a deadline or on an outside request (a
+user abort, SIGTERM). The 4.2 review offered a source/token pair, a
+timeout and a composite, with four faults: a composite subscribed to its
+source tokens for good, so a long-lived shutdown token gained a listener per
+request; a composite over an already cancelled token used a new reason
+instead of that token's; the timeout's timer kept `run()` alive for the
+whole timeout after the operation was done, and its destructor never ran
+while the timer held it; and a listener that threw stopped the others.
 
 ## Decision
 
-### Token/Source Split
-
-Mirrors the `Future/Deferred` pattern:
-
-- `CancellationSource` (write side): The owner calls `cancel(?string $reason)`.
-- `CancellationToken` (read side): Consumers call `isCancelled()`, `throwIfCancelled()`, or register `onCancel()` listeners.
-
-The source creates and owns the token. Consumers receive only the token, preventing accidental cancellation from the wrong scope.
-
-### TimeoutCancellation
-
-Integrates with the event loop directly:
-
-```php
-$timeout = new TimeoutCancellation($loop, 5.0, 'Query timed out');
-try {
-    $result = fetchFromDb($timeout->token);
-} finally {
-    $timeout->dispose(); // Cancel the timer to prevent leaks
-}
-```
-
-The timer is registered via `EventLoop::addTimer()`. `dispose()` cancels it. The destructor calls `dispose()` as a safety net.
-
-### CompositeCancellation
-
-Combines N tokens into one — triggers when ANY source fires. This is a KaririCode exclusive:
-
-```php
-$combined = new CompositeCancellation($timeout->token, $signal->token, $user->token);
-```
-
-### Trigger is @internal
-
-`CancellationToken::trigger()` is marked `@internal`. Only `CancellationSource` should call it. This is enforced by convention, not visibility, because `CompositeCancellation` also needs to trigger composite tokens.
-
-## Alternatives Considered
-
-1. **Exception-based cancellation only**: Throwing into a suspended fiber works but provides no polling mechanism for non-fiber code. Rejected — `isCancelled()` polling is needed for long loops.
-2. **Cancellation as part of Suspension**: Too coupled. Cancellation is orthogonal to suspension and should compose independently.
-3. **PHP `true_async` Cancellation class**: Future-compatible. When the RFC lands, `CancelledException` can extend `\Cancellation`.
+- `CancellationSource` cancels; operations receive its `CancellationToken`
+  and call `isCancelled()`, `throwIfCancelled()` or `onCancel()`.
+  `onCancel()` returns a subscription id for `unsubscribe()`.
+- Cancellation runs every listener, in subscription order, even when one
+  throws, and then rethrows the first throwable. The first cancellation
+  wins.
+- `CompositeCancellation` is cancelled with the reason of the first source
+  token that is; `dispose()` unsubscribes from the sources. It needs at
+  least two tokens (2450).
+- `TimeoutCancellation` registers an unreferenced delay, cancels its token
+  with `CancelledException::timedOut()` (2401) and is ended by `dispose()`;
+  there is no destructor (Spec V4.3.3: no magic methods).
+- `CancellationToken::trigger()` is public and `@internal`: PHP has no
+  friend classes, and the source, the composite and the timeout need it.
 
 ## Consequences
 
-- Any async operation can accept `CancellationToken` as a parameter
-- `TimeoutCancellation` provides fire-and-forget deadline enforcement
-- `CompositeCancellation` enables "cancel on timeout OR signal OR user abort"
-- Cancellation is cooperative: the operation must check `throwIfCancelled()` or register `onCancel()`
-- Zero overhead when no cancellation is used — the system is entirely opt-in
+- A token can be passed through any operation; checking it is cooperative.
+- A pending timeout never holds `run()` on its own.
+- Callers must `dispose()` composites built on long-lived tokens.
 
-## Amendment — 2026-10-01
+## Alternatives Considered
 
-The `Future`/`Deferred` pair this ADR compares the source/token split with was removed in 4.2.0;
-the split stands on its own.
+- **Cancellation inside `Suspension`.** Rejected: cancellation applies to
+  code that never suspends.
+- **A destructor that disposes.** Rejected: the timer's closure keeps the
+  object alive until the timer fires, so the destructor came too late.
+- **Weak listeners instead of subscription ids.** Rejected: closures are
+  usually the only reference to the listener.
+
+## References
+
+- Microsoft, "Cancellation in Managed Threads"; Amp `Cancellation`.
+- ADR-003, ADR-008.
+- https://learn.microsoft.com/en-us/dotnet/standard/threading/cancellation-in-managed-threads

@@ -1,93 +1,126 @@
 # Changelog
 
-All notable changes to this package are documented here. The format
-follows Keep a Changelog 1.1 and the package uses Semantic Versioning.
+All notable changes to this package are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package
+follows [Semantic Versioning](https://semver.org/).
 
-## [4.2.0] — 2026-09-30
+## [Unreleased]
 
-### Changed (breaking for code that catches the old types)
-- Property-based tests (Spec V4.3.3 §19.3) run on Eris (`giorgiosironi/eris`, require-dev only, §19.6);
-  each property runs over generated inputs, shrinks a failure to its smallest counterexample, and
-  `ERIS_SEED` reproduces a run. Property: every timer fires exactly once, earliest deadline first.
-- **Breaking:** `Future`, `Deferred` and `FutureState` are removed (YAGNI): nothing in the stack used them,
-  `kariricode/async`'s `Promise` is the ecosystem's promise, and two `Deferred` classes with opposite settlement
-  semantics invited reentrancy bugs. ADR-001, ADR-003 and ADR-004 record the amendment.
-- Contract interfaces and stateful classes state their non-obvious preconditions and thread-safety
-  (Spec V4.3.3 §17, C2), read from the code: `run()` is not reentrant (a nested run ends the outer one),
-  `TimeoutCancellation` keeps `run()` alive until it is disposed or fires, a second `addRead()` on a stream
-  replaces the first callback. `DocumentationConformanceTest` checks both
-  paragraphs.
-- Every public class and interface carries an `Example:` (Spec V4.3.3 §17, C4). `ExampleConformanceTest`
-  checks that each example parses and that every class it imports exists.
-- ADR-005 is now marked superseded by ADR-007; the file still said Accepted.
-- The public API is everything not marked `@internal`; internal types are implementation details outside the
-  semantic-versioning promise. Types an accepted ADR discusses reference it (Spec V4.3.3 §17, C5), checked by
-  `DocumentationConformanceTest`.
-- Every type whose code writes, publishes events or metrics, schedules work, blocks or touches process
-  state, and every contract interface with operations, documents it in a "Side effects:" paragraph
-  (Spec V4.3.3 §17, criterion C3); `DocumentationConformanceTest` enforces it.
-- `ClockAndRandomnessConformanceTest` (Spec V4.3.3 §19.2): code reads "now" only through an injected
-  PSR-20 clock and randomness only through `Random\Randomizer`; `hrtime()` stays for durations, deadlines
-  and timers, which need a monotonic clock that PSR-20 does not provide.
-- **Fixed:** timers ran on the wall clock (`microtime()`), so an NTP adjustment could hold every
-  timer or fire them all at once; they now use the monotonic clock (`TimerScheduler::now()`).
-- **Breaking:** the global `Loop` facade is removed (Spec V4.3.3 §12; ADR-007 supersedes
-  ADR-005). Create a loop with `LoopFactory::create()` and pass it; code 2001 (`driverInUse`) is
-  retired.
-- **Breaking:** accessors became properties: `LoopAdapter::$name`; `LoopDriver::$adapterName`,
-  `$callbackRegistry`, `$active*Count`; `LoopMetricsBridge::$active*`; the cancellations' `$token`;
-  `Future` and `Deferred` `$state` / `$value` / `$reason`; `TimerEntry::$nextFireTime`;
-  `StreamWatcher::$readStreams` / `$writeStreams`; `CallbackRegistry::$callbacks` (was `all()`).
-  The registry, watchers and scheduler implement `\Countable`.
-- **Breaking:** `EventLoop::getSuspension()` is `createSuspension()`: it builds a new
-  `Suspension` on every call, so it is named as the action it is, not as a getter
-  (Spec V4.3.3 §8.2, `verbNoun()`).
-- Every exception implements one `kariricode/contract` 2.11 family; `EventLoopException` is
-  abstract and its factories return `LoopMisuseException` (Configuration).
-  `InvalidCallbackException` is NotFound, `CancelledException` Runtime.
-  `kariricode/contract` ^2.11 is a runtime dependency.
-- **Breaking:** `AdapterFactory::create()` and `createByName()` return a `LoopBackend` instead of
-  an array, and `LoopDriver` takes `(?LoopBackend, ?CallbackRegistry)`. Passing only an adapter
-  could previously pair it with new watchers it did not drive; the backend keeps them together.
-- `composer complexity` exempts constructors of readonly DPO/VO classes from the parameter
-  budget and counts a flat `switch`/`match` once (Spec V4.3.3 §5.1, §13, E-025).
-- Tooling follows Spec V4.3.3 §29.1, §31 and §32, replacing the Devkit-only setup of
-  the previous delivery: root configuration (PHPUnit, PHPStan `max`, Psalm level 1,
-  Infection, PHP CS Fixer), quality-gate Composer scripts, `tools/complexity.php`
-  (§13 budgets), `tools/sbom.php` (CycloneDX 1.5), CI with SHA-pinned actions,
-  `composer.lock` versioned and export-ignored, `extra.asvs` declared (G4).
-- PER Coding Style 2.0 applied; `#[\Override]` on every overriding method.
-- Exceptions are created only through factories (Spec V4.0), guarded by a conformance test:
-  - resuming a `Suspension` twice throws `EventLoopException::suspensionAlreadyResumed()`
-    (2002) instead of `LogicException`;
-  - `Loop::setDriver()` while the loop runs throws `EventLoopException::driverInUse()`
-    (2001) instead of `LogicException`;
-  - `CompositeCancellation` with fewer than two tokens throws
-    `EventLoopException::invalidComposite()` (2061) instead of `InvalidArgumentException`.
+## [4.2.0] — 2026-11-27
 
-## [4.1.1] — 2026-09-30
+First published release. The code is the reviewed 4.2.0 (2026-09-30),
+which was delivered but never published, brought to KaririCode Spec V4.3.3
+before publication; the changes below are relative to it. The earlier
+history is summarised under "Before publication".
 
 ### Fixed
-- `LoopDriver::run()` spun forever when only unreferenced watchers remained;
-  liveness now comes from the callback registry after each tick.
-- Microtasks drain after every callback and once more after `stop()`, with a
-  re-entrancy guard.
-- A periodic timer with interval 0 starved the loop; periodic timers are
-  rescheduled after the tick.
-- `CancellationSource` and `CompositeCancellation` created `CancelledException`
-  through its private constructor.
+
+- **`disable()` did not stop a callback.** It only flipped a flag, so a
+  disabled timer, stream or signal callback kept running. A disabled
+  callback is now taken off its watcher and put back by `enable()`; an
+  enabled delay starts its full delay again (ADR-002).
+- **A second callback on one stream hung `run()`.** The stream watcher kept
+  one callback per stream: a second `onReadable()` replaced the first, whose
+  entry stayed registered and referenced, so `run()` never returned, and
+  `cancel()` of a stream callback left it on the watcher. Watchers are keyed
+  by callback id, and several callbacks may watch one stream.
+- **A stream closed while watched made `run()` throw** a `ValueError` from
+  `stream_select()`. The callbacks of a closed stream are cancelled at the
+  end of the tick, and no callback is called with a closed stream.
+- **Suspensions.** One resumed before `suspend()` threw "already resumed"
+  instead of returning the value; `suspend()` in {main} from inside a loop
+  callback ran the loop a second time; and when the loop ran out of work
+  before `resume()`, `suspend()` returned null as if resumed. The first now
+  returns the value, the others throw 2002 and 2003 (ADR-003).
+- **`TimeoutCancellation` held `run()`** for its whole timeout after the work
+  was done; its timer is unreferenced. A `CompositeCancellation` subscribed
+  to its tokens for good, so a long-lived shutdown token gained a listener
+  per request; `dispose()` unsubscribes. A composite over an already
+  cancelled token now carries that token's reason, and a listener that
+  throws no longer stops the others (ADR-004).
+- **Signals.** Callbacks ran inside the pcntl handler, in the middle of
+  other callbacks, after asynchronous signals were turned on for the whole
+  process; they now run on the loop. With only signals watched, the loop
+  spun a core; it sleeps. SIGKILL and SIGSTOP made PHP end the process and
+  an out-of-range number escaped as `ValueError`; both are refused (2301).
+  Without ext-pcntl `onSignal()` registered a watcher that could never fire
+  and kept `run()` alive; it is refused (2300). The last callback for a
+  signal puts back the handler that was there before (ADR-006).
+- **`stream_select()`** was retried on EINTR by asking
+  `pcntl_get_last_error()`, which reports pcntl calls, not the select, and
+  its warning was hidden with `@`. An interrupted select ends the wait, the
+  signal is dispatched right after it, and a scoped error handler replaces
+  `@`.
+- **Times were not checked.** A negative delay ran at once and an infinite
+  or NAN one held `run()` for good. Such times are refused (2100), and a
+  refused registration leaves nothing registered.
+- **`run()` inside `run()`** ended the outer loop; it throws 2004.
+- **Deferred callbacks that defer themselves** held the loop in one tick;
+  callbacks deferred while deferred callbacks run wait for the next tick.
 
 ### Changed
-- `Integration\LoopMetricsBridge` implements the full `EventLoop` contract and
-  keeps exact gauges across fired, cancelled and removed watchers;
-  `snapshot()` is replaced by `activeTimers()`, `activeStreams()`,
-  `activeSignals()`.
-- Tooling through `kariricode/devkit`; `@package`/`@author`/`@license` tags
-  removed; the base exception lists the ecosystem error-code map.
 
-- Type documentation corrected for PHPStan level 9: `CallbackEntry::$value` includes the
-  timer ID stored for delay/repeat callbacks; the `CancellationToken` listener type named
-  a non-existent global class; Swoole detection reads `phpversion('swoole')`.
+These break code written against the reviewed 4.2.0, which was never
+published:
+
+- Exceptions extend the kariricode/exception bases with codes from
+  `EventLoopCode` (block 2000–2499, prefix EL, ADR-008); the abstract
+  `EventLoopException`, `LoopNotRunningException`,
+  `AdapterUnavailableException` and `InvalidCallbackException` are gone
+  (the last is `UnknownCallbackException`, 2050). Messages start with
+  `[EL_<code>]`. `kariricode/exception` ^2.0.2 is a runtime dependency.
+- The ReactPHP aliases (`addTimer`, `addPeriodicTimer`, `cancelTimer`,
+  `futureTick`, `addReadStream`, `addWriteStream`, `removeReadStream`,
+  `removeWriteStream`, `addSignal`, `removeSignal`) are removed: they took
+  and returned string ids where ReactPHP uses `TimerInterface` (ADR-011).
+- `setErrorHandler()` is `handleErrorsWith()` (Spec V4.3.3 §18).
+- `cancel()`, `disable()` and `unreference()` ignore an unknown id;
+  `enable()` and `reference()` throw `UnknownCallbackException` (2050).
+- `FiberLocal::get()` and `set()` are `current()` and `assign()` (§18).
+- `CancellationToken::onCancel()` returns a subscription id for the new
+  `unsubscribe()`; `CancellationSource::cancel()` takes a reason string;
+  `TimeoutCancellation` takes no reason and has no destructor.
+- `LoopAdapter::tick()` returns nothing, and `LoopDriver` takes only a
+  `LoopBackend`; its `$callbackRegistry` property is gone.
+- `CallbackType::Microtask` is removed: microtasks have no id.
+- `CallbackRegistry`, `CallbackEntry` and `TimerEntry` are `@internal`.
+- kariricode/async-primitives `^4.1` is a runtime dependency, for
+  `LoopMetricsBridge` (ADR-012).
+
+### Removed
+
+- `SwooleAdapter` and `AdapterFactory`: the adapter slept with
+  `Swoole\Coroutine::sleep()`, which fails outside a coroutine, polled
+  streams with `stream_select()` anyway, and was never tested (ADR-010).
+- `psalm-baseline.xml`, `infection.json.dist` and `require-dev`: the
+  toolchain comes from `devkit.php` (ADR-009).
+- SPEC-002 to SPEC-005, folded into a rewritten SPEC-001.
 
 ### Added
-- Integration test for `LoopMetricsBridge`.
+
+- `EventLoopCode`, `UnknownCallbackException`, `UnsupportedSignalException`.
+- ADR-008 to ADR-012, SECURITY.md, CONTRIBUTING.md and a quality report.
+- Quality gates through KaririCode Devkit (ADR-009): PHPStan max over src,
+  tests and tools, Psalm level 1 with no baseline, complexity budgets,
+  mutation testing, a conformance suite, and CI with the actions pinned by
+  commit SHA on PHP 8.4 and 8.5.
+
+### Before publication
+
+Delivered as tarballs and never published:
+
+- **Reviewed 4.2.0 (2026-09-30).** The global `Loop` facade removed
+  (ADR-007 supersedes ADR-005); `Future`, `Deferred` and `FutureState`
+  removed; timers on the monotonic clock; accessors became properties;
+  `getSuspension()` became `createSuspension()`; exceptions implement the
+  kariricode/contract families; property-based tests on Eris.
+- **4.1.1 (2026-09-30).** `run()` ended by the registry instead of spinning
+  on unreferenced watchers; microtasks drained after every callback; a
+  periodic timer with interval 0 no longer starved the loop;
+  `LoopMetricsBridge` implemented the whole contract.
+- **4.1.0 and 4.0.0 (2026-03-01).** The composed loop (scheduler, watchers,
+  adapters), the unified callback registry, fiber suspensions and
+  cooperative cancellation.
+
+[Unreleased]: https://github.com/KaririCode-PHP/eventloop/compare/v4.2.0...HEAD
+[4.2.0]: https://github.com/KaririCode-PHP/eventloop/releases/tag/v4.2.0

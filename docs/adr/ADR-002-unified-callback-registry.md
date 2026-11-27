@@ -1,56 +1,58 @@
-# ADR-002: Unified Callback Registry
+# ADR-002 — Unified Callback Registry
 
-**Status:** Accepted
+**Status:** Accepted (amended 2026-11-27)
 **Date:** 2026-03-01
-**Supersedes:** None
-**Related:** ADR-001, SPEC-002
 
 ## Context
 
-In V4.0, timers returned string IDs but streams and signals did not. This created three problems:
-
-1. **Inconsistent cancellation**: `cancelTimer($id)` vs `removeReadStream($stream)` vs `removeSignal($signal, $callback)` — three different shapes for the same operation.
-2. **No pause/resume**: Once registered, a watcher could only be removed. There was no way to temporarily disable it (critical for backpressure — pause a read-stream when the buffer is full).
-3. **No reference counting**: All watchers kept the loop alive. Background tasks (health-check timers, metrics collectors) could not be marked as "don't keep the loop running."
-
-Both Revolt and ReactPHP solve (1) with string identifiers for all watcher types. Revolt solves (2) with `enable()/disable()` and (3) with `reference()/unreference()`. However, both embed these operations inside the driver — they are not testable or composable independently.
+In 4.0 timers returned ids and streams and signals did not, so there were
+three ways to stop a callback, none to pause one and no way to keep a
+background timer from holding the loop. The 4.2 review added a registry
+with enable, disable, reference and unreference, but `disable()` only
+flipped a flag: timer, stream and signal callbacks kept running while
+disabled. Streams kept one callback per stream, so a second `onReadable()`
+on the same stream replaced the first in the watcher while its registry
+entry stayed, referenced, and `run()` never returned; `cancel()` of a stream
+callback left it on the watcher.
 
 ## Decision
 
-Extract a first-class `CallbackRegistry` object with these operations:
-
-```
-register(type, callback, value?) → CallbackEntry
-cancel(id)
-disable(id) / enable(id)
-unreference(id) / reference(id)
-has(id), get(id), isEnabled(id), isReferenced(id)
-idsByType(type), hasActiveWork(), count(), all()
-```
-
-### Identifier Format
-
-IDs are prefixed by type: `{type}_{counter}` (e.g., `delay_1`, `readable_7`, `signal_3`). This gives instant O(1) type inference from the string without lookup, which is useful for debugging and logging.
-
-### LoopDriver Integration
-
-The `LoopDriver` registers every watcher in both the `CallbackRegistry` AND the underlying subsystem (`TimerScheduler`, `StreamWatcher`, `SignalWatcher`). On `cancel()`, it cleans up both. On `disable()`, only the registry flag changes — the underlying subsystem still has the watcher, but the `LoopDriver` wraps callbacks to check `entry.enabled` before invocation.
-
-### hasActiveWork() Semantics
-
-The loop's termination condition becomes: `adapter.tick()` returns false AND `registry.hasActiveWork()` returns false AND microtask queue is empty. A watcher that is unreferenced or disabled does not count as "active work."
-
-## Alternatives Considered
-
-1. **Embed in driver** (Revolt approach): Simpler but untestable and non-composable. Rejected because KaririCode's philosophy requires all subsystems to be independently testable.
-2. **Return watcher objects instead of strings**: Richer API but heavier allocation. Rejected — string IDs are lightweight and serializable.
-3. **Separate registries per type**: Would duplicate enable/disable logic. Rejected in favor of a single polymorphic registry with `CallbackType` enum.
+- `CallbackRegistry` holds every callback under an id prefixed by its type
+  (`delay_1`, `readable_7`) with two flags, enabled and referenced, and
+  counts the entries that have both — `run()` ends when that count is 0 and
+  no microtask is queued.
+- `LoopDriver` arms an entry (puts it on its watcher, keyed by the callback
+  id) when it is registered or enabled, and disarms it (takes it off) when
+  it is disabled or cancelled. A disabled callback does not run at all; an
+  enabled delay starts its full delay again; a deferred callback disabled
+  after it was queued is skipped and queued again on enable.
+- One-shot callbacks (delay, defer) are unregistered before they run.
+- Several callbacks may watch one stream; each has its own id. A stream that
+  is closed while watched has its callbacks cancelled at the next tick.
+- A registration the watcher refuses (an invalid delay, stream or signal)
+  leaves no entry behind.
 
 ## Consequences
 
-- All `EventLoop` contract methods that register watchers now return `string` callback IDs
-- `cancel()` works uniformly on any watcher type
-- `disable()/enable()` enables backpressure patterns without watcher removal
-- `unreference()` enables background tasks that don't keep the loop alive
-- The registry is injectable for testing — no loop required to test callback lifecycle
-- `CallbackEntry.enabled` and `CallbackEntry.referenced` are mutable (intentional trade-off for performance over immutability)
+- `cancel()`, `disable()`, `enable()`, `reference()` and `unreference()` mean
+  the same thing for every kind of callback; backpressure is `disable()` on
+  a readable callback.
+- `hasActiveWork()` is O(1).
+- The registry is internal to `LoopDriver` (it is no longer exposed), so
+  nothing can change an entry without the watcher following.
+
+## Alternatives Considered
+
+- **A flag checked when the callback fires (the 4.2 review).** Rejected: a
+  one-shot timer that fired while disabled was lost, and the watcher kept
+  polling a stream nobody would read.
+- **Watcher objects instead of string ids.** Rejected: string ids are cheap,
+  loggable and what Revolt uses.
+- **One registry per callback type.** Rejected: the five operations would be
+  written five times.
+
+## References
+
+- ADR-001, ADR-011.
+- Revolt, `EventLoop::enable()`, `disable()`, `reference()`, `unreference()`.
+- https://github.com/revoltphp/event-loop
