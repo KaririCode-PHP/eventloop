@@ -196,7 +196,7 @@ an error handler, a callback's exception leaves `run()`;
 
 ```bash
 composer install
-kcode init          # KaririCode Devkit 1.2.1: installs the pinned toolchain into .kcode/
+kcode init          # KaririCode Devkit 1.3.1: installs the pinned toolchain into .kcode/
 composer check      # style, PHPStan (max), Psalm (1), complexity, tests, mutation
 composer security   # composer audit (runtime and toolchain), secret scan
 ```
