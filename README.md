@@ -1,12 +1,44 @@
 # KaririCode EventLoop
 
-An event loop for PHP 8.4: timers, stream readiness, signals, deferred
-callbacks and microtasks, fiber suspensions and cooperative cancellation,
-behind one `EventLoop` contract. It runs on `stream_select()`, with no
-extension required; ext-pcntl adds signal watchers. kariricode/async
-builds its promises on it.
-
 [![CI](https://github.com/KaririCode-PHP/eventloop/actions/workflows/ci.yml/badge.svg)](https://github.com/KaririCode-PHP/eventloop/actions/workflows/ci.yml)
+[![Packagist](https://img.shields.io/packagist/v/kariricode/eventloop)](https://packagist.org/packages/kariricode/eventloop)
+[![PHP](https://img.shields.io/badge/PHP-%5E8.4-777BB4)](composer.json)
+[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![ARFA](https://img.shields.io/badge/ARFA-1.3%20level%201-blue)](#conformance)
+[![ASVS](https://img.shields.io/badge/ASVS-5.0%20level%201-blue)](SECURITY.md)
+
+Event loop on stream_select: timers, stream readiness, signals, microtasks, fiber suspensions and cancellation.
+
+Everything sits behind one `EventLoop` contract. It runs on `stream_select()`,
+with no extension required; ext-pcntl adds signal watchers.
+[kariricode/async](https://github.com/KaririCode-PHP/async) builds its promises
+on it.
+
+## Contents
+
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Usage](#usage)
+- [Callback ids](#callback-ids)
+- [Streams](#streams)
+- [Signals](#signals)
+- [Suspensions](#suspensions)
+- [Cancellation](#cancellation)
+- [Metrics](#metrics)
+- [Errors](#errors)
+- [Conformance](#conformance)
+- [Development](#development)
+- [Documentation](#documentation)
+- [Security](#security)
+- [Contributing](#contributing)
+- [Changelog](#changelog)
+- [License](#license)
+
+## Requirements
+
+Requires PHP 8.4. Runtime dependencies: kariricode/contract,
+kariricode/exception and kariricode/async-primitives (for the metrics
+bridge). ext-pcntl is suggested: without it signal watchers are refused.
 
 ## Installation
 
@@ -14,11 +46,7 @@ builds its promises on it.
 composer require kariricode/eventloop
 ```
 
-Requires PHP 8.4. Runtime dependencies: kariricode/contract,
-kariricode/exception and kariricode/async-primitives (for the metrics
-bridge). ext-pcntl is suggested: without it signal watchers are refused.
-
-## Quick start
+## Usage
 
 ```php
 use KaririCode\EventLoop\LoopFactory;
@@ -192,6 +220,19 @@ Messages start with `[EL_<code>]` and never repeat input unquoted. Without
 an error handler, a callback's exception leaves `run()`;
 `handleErrorsWith($handler)` sends it to `$handler` instead.
 
+## Conformance
+
+| Standard | Declared in `composer.json` |
+|---|---|
+| KaririCode Specification | V4.3.3 |
+| ARFA | 1.3, level 1 |
+| OWASP ASVS | 5.0, level 1 |
+| Error codes | EL 2000–2499 |
+
+The ASVS 5.0 requirements, one by one, with the tests behind them:
+[SECURITY.md](SECURITY.md#asvs-50-requirement-map). The quality gates and their
+latest results: [QD-V433-COMPLIANCE](docs/quality/QD-V433-COMPLIANCE.md).
+
 ## Development
 
 ```bash
@@ -221,6 +262,22 @@ composer security   # composer audit (runtime and toolchain), secret scan
 | [Quality report](docs/quality/QD-V433-COMPLIANCE.md) | Spec V4.3.3 gates and deviations |
 | [Security policy](SECURITY.md) | reporting, threat model |
 
+## Security
+
+Report a vulnerability privately, as [SECURITY.md](SECURITY.md) describes;
+please do not open a public issue.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the setup and the code rules.
+Questions and bug reports go to
+[GitHub issues](https://github.com/KaririCode-PHP/eventloop/issues); pull
+requests must pass `composer check`.
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md).
+
 ## License
 
-MIT. See [LICENSE](LICENSE).
+[MIT](LICENSE) © Kariri PHP Framework
