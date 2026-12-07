@@ -43,10 +43,21 @@ Out of scope, by design:
   watch (ADR-010).
 - Secrets: the loop stores no credentials and reads no data.
 
-## ASVS 5.0, level 1
+## ASVS 5.0 requirement map
 
-The relevant requirements are resource management (no unbounded waits from
-invalid times, no leaked listeners), error handling and logging that does
-not leak or inject (fixed messages, quoted values, no suppression), and
-safe use of process-wide facilities (signal handlers restored, no static
-state); the threat model above maps them.
+The target is level 1; level 2 rows are listed where the package already
+helps. ASVS verifies applications, so each row names what the package does
+and what stays with the application; the threat model above gives the
+reasoning. Requirement texts:
+[OWASP ASVS 5.0.0](https://github.com/OWASP/ASVS/tree/v5.0.0).
+
+| Requirement | Level | What the package does | Left to the application | Evidence |
+|---|---|---|---|---|
+| V2.2.1 input validation | 1 | negative, infinite and NAN times are refused (2100); SIGKILL, SIGSTOP and out-of-range signal numbers are refused before PHP would end the process (2301); a refused registration leaves nothing behind | — | `testADelayMustBeAFiniteNumberOfSecondsZeroOrMore`, `testATimeoutMustBeAValidDelay`, `testUncatchableSignalsAreRefusedBeforePhpEndsTheProcess`, `testARefusedRegistrationLeavesNothingBehind` |
+| V15.2.2 resource-demanding functionality | 2 | the loop never spins: a tick waits for the next timer but not past it, and with only signals watched it sleeps; closed streams have their callbacks cancelled; `CompositeCancellation::dispose()` unsubscribes from its sources | keep callbacks from blocking: one blocked callback stalls the loop | `testOnlySignalsWatchedMeansWaitingNotSpinning`, `testATickWaitsForTheNextTimerButNotPastIt`, `testAClosedStreamCannotBeEnabledAgain`, `testADisposedCompositeLeavesItsSourcesAlone` |
+| V16.4.1 log injection | 2 | messages are fixed text; a callback id or cancellation reason goes through `quote()`, which escapes control characters (ADR-008) | — | `quotedValuesCannotBreakTheLogLine` |
+| V16.5.3 fail securely | 2 | a suspension is single-use, so a stale waiter is never resumed with another request's value (2000, 2001); errors are never suppressed with `@`; the signal handler installed before is put back when the last callback for a signal goes | — | `testResumingTwiceIsMisuse`, `sourceAvoidsSuppressionAndDebugConstructs`, `testTheLastRemovalPutsBackThePreviousHandler` |
+
+Shared state across requests on persistent runtimes: the package declares
+no static properties or variables and keeps no process-wide loop
+(`testDeclaresNoStaticProperties`, `stateIsWriteProtectedAndNeverStatic`).
