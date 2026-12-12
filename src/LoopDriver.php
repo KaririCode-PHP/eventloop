@@ -79,8 +79,12 @@ final class LoopDriver implements EventLoop
 
     private bool $running = false;
 
-    /** @var list<\Closure(): mixed> */
-    private array $microtasks = [];
+    /**
+     * First in, first out without renumbering on each dequeue (KC-PERF-003).
+     *
+     * @var \SplQueue<\Closure(): mixed>
+     */
+    private readonly \SplQueue $microtasks;
 
     private bool $drainingMicrotasks = false;
 
@@ -114,6 +118,7 @@ final class LoopDriver implements EventLoop
         $this->streams = $backend->streams;
         $this->signals = $backend->signals;
         $this->registry = new CallbackRegistry();
+        $this->microtasks = new \SplQueue();
     }
 
     // ── Lifecycle ────────────────────────────────────────────────────────
@@ -134,7 +139,7 @@ final class LoopDriver implements EventLoop
                 $this->cancelClosedStreams();
 
                 // An unreferenced or disabled callback keeps the adapter busy, not the loop alive
-                if (!$this->registry->hasActiveWork() && $this->microtasks === []) {
+                if (!$this->registry->hasActiveWork() && $this->microtasks->isEmpty()) {
                     break;
                 }
             }
@@ -185,7 +190,7 @@ final class LoopDriver implements EventLoop
     #[\Override]
     public function queue(callable $callback): void
     {
-        $this->microtasks[] = $callback(...);
+        $this->microtasks->enqueue($callback(...));
     }
 
     #[\Override]
@@ -401,8 +406,8 @@ final class LoopDriver implements EventLoop
 
         try {
             // One at a time, so the ones after a microtask that throws stay queued
-            while (($microtask = array_shift($this->microtasks)) !== null) {
-                $this->invoke($microtask);
+            while (!$this->microtasks->isEmpty()) {
+                $this->invoke($this->microtasks->dequeue());
             }
         } finally {
             $this->drainingMicrotasks = false;
