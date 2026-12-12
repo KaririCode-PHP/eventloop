@@ -37,6 +37,8 @@ use KaririCode\EventLoop\Timer\TimerScheduler;
  * @see https://refactoring.guru/introduce-parameter-object
  *
  * @since 4.2.0
+ *
+ * @api
  */
 final readonly class LoopBackend
 {

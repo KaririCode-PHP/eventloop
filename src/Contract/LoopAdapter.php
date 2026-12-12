@@ -35,6 +35,8 @@ namespace KaririCode\EventLoop\Contract;
  * @see https://www.php.net/manual/en/function.stream-select.php
  *
  * @since 4.0.0
+ *
+ * @api
  */
 interface LoopAdapter
 {

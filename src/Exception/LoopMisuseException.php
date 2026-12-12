@@ -32,6 +32,8 @@ use KaririCode\Exception\ConfigurationException;
  * Suspension API); ADR-008.
  *
  * @see https://github.com/KaririCode-PHP/exception/blob/main/CODE-BLOCKS.md
+ *
+ * @api
  */
 final class LoopMisuseException extends ConfigurationException
 {

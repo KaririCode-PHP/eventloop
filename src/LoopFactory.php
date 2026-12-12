@@ -30,6 +30,8 @@ namespace KaririCode\EventLoop;
  * @see https://github.com/revoltphp/event-loop
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final class LoopFactory
 {

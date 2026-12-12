@@ -29,6 +29,8 @@ use KaririCode\Exception\ConfigurationException;
  * ADR-008.
  *
  * @see https://www.php.net/manual/en/function.stream-select.php
+ *
+ * @api
  */
 final class InvalidStreamException extends ConfigurationException
 {

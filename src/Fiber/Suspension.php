@@ -40,6 +40,8 @@ use KaririCode\EventLoop\Exception\LoopMisuseException;
  * @since 4.0.0
  *
  * @template TResult
+ *
+ * @api
  */
 final class Suspension
 {

@@ -32,6 +32,8 @@ namespace KaririCode\EventLoop\Fiber;
  * @see https://www.php.net/manual/en/class.weakmap.php
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final class FiberLocal
 {

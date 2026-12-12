@@ -36,6 +36,8 @@ use KaririCode\EventLoop\Exception\LoopMisuseException;
  * @see https://www.php.net/manual/en/class.splpriorityqueue.php
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final class TimerScheduler implements \Countable
 {
