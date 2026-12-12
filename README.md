@@ -25,6 +25,7 @@ on it.
 - [Suspensions](#suspensions)
 - [Cancellation](#cancellation)
 - [Metrics](#metrics)
+- [Limits](#limits)
 - [Errors](#errors)
 - [Conformance](#conformance)
 - [Compatibility](#compatibility)
@@ -198,6 +199,13 @@ The bridge writes the gauges `eventloop.timer.active`,
 `eventloop.stream.active` and `eventloop.signal.active` and the counters
 `eventloop.callback.registered` and `eventloop.run.started`, counting what
 is registered through it (ADR-012).
+
+## Limits
+
+- The native adapter is built on `stream_select()`, which cannot watch a descriptor numbered `FD_SETSIZE` or above (1024 on most builds) ([ADR-010](docs/adr/ADR-010-native-adapter-only.md)).
+- Signals need ext-pcntl; a daemon that only waits for signals sleeps between ticks ([ADR-006](docs/adr/ADR-006-signals-eintr-error-handler.md)).
+- Cancellation is cooperative: callers must `dispose()` composites built on long-lived tokens ([ADR-004](docs/adr/ADR-004-cooperative-cancellation.md)).
+- ReactPHP code needs an adapter of its own; Revolt code keeps its method names but not its callback signatures ([ADR-011](docs/adr/ADR-011-one-name-per-operation.md)).
 
 ## Errors
 
