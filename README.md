@@ -72,6 +72,7 @@ Every registration returns an id, and the same five operations work for
 every kind of callback:
 
 ```php
+// illustrative — $sendHeartbeat, $socket and $consume are your application's
 $heartbeat = $loop->repeat(5.0, $sendHeartbeat);
 $loop->unreference($heartbeat); // runs while there is other work, never keeps run() alive alone
 
@@ -108,6 +109,7 @@ choice.
 ## Signals
 
 ```php
+// illustrative — needs ext-pcntl
 $shutdown = $loop->onSignal(SIGTERM, static function (int $signal) use ($loop, &$shutdown): void {
     echo "draining\n";       // on the loop, never inside the pcntl handler
     $loop->cancel($shutdown); // the handler that was there before comes back
@@ -179,6 +181,7 @@ the first failure.
 ## Metrics
 
 ```php
+// illustrative — $flush is your metrics exporter
 use KaririCode\AsyncPrimitives\Monitor\InMemoryMetricsCollector;
 use KaririCode\EventLoop\Integration\LoopMetricsBridge;
 use KaririCode\EventLoop\LoopFactory;
