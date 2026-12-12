@@ -34,6 +34,8 @@ use KaririCode\EventLoop\Exception\InvalidStreamException;
  * @see https://www.php.net/manual/en/function.stream-select.php
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final class StreamWatcher implements \Countable
 {

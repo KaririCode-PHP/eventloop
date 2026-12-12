@@ -30,6 +30,8 @@ use KaririCode\Exception\ConfigurationException;
  * ADR-006 (Signals, EINTR and the Error Handler); ADR-008.
  *
  * @see https://www.php.net/manual/en/function.pcntl-signal.php
+ *
+ * @api
  */
 final class UnsupportedSignalException extends ConfigurationException
 {

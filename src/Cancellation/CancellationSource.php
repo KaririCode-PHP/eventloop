@@ -32,6 +32,8 @@ use KaririCode\EventLoop\Exception\CancelledException;
  * @see https://learn.microsoft.com/en-us/dotnet/standard/threading/cancellation-in-managed-threads
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final readonly class CancellationSource
 {

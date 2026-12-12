@@ -52,6 +52,8 @@ use KaririCode\EventLoop\Fiber\Suspension;
  * @see https://github.com/revoltphp/event-loop
  *
  * @since 4.0.0
+ *
+ * @api
  */
 interface EventLoop
 {

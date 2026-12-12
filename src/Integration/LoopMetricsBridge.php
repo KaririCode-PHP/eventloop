@@ -48,6 +48,8 @@ use KaririCode\EventLoop\Fiber\Suspension;
  * @see https://prometheus.io/docs/practices/naming/
  *
  * @since 4.1.0
+ *
+ * @api
  */
 final class LoopMetricsBridge implements EventLoop
 {

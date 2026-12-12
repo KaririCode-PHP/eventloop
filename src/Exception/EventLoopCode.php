@@ -38,6 +38,8 @@ use KaririCode\Exception\ErrorCode;
  * and CODE-BLOCKS.md; ADR-008.
  *
  * @see https://github.com/KaririCode-PHP/exception/blob/main/CODE-BLOCKS.md
+ *
+ * @api
  */
 enum EventLoopCode: int implements ErrorCode
 {

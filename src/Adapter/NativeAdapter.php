@@ -39,6 +39,8 @@ use KaririCode\EventLoop\Timer\TimerScheduler;
  * @see https://www.php.net/manual/en/function.stream-select.php
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final class NativeAdapter implements LoopAdapter
 {

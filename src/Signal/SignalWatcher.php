@@ -39,6 +39,8 @@ use KaririCode\EventLoop\Exception\UnsupportedSignalException;
  * @see https://www.php.net/manual/en/function.pcntl-signal-dispatch.php
  *
  * @since 4.0.0
+ *
+ * @api
  */
 final class SignalWatcher implements \Countable
 {

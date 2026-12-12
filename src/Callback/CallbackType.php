@@ -26,6 +26,8 @@ namespace KaririCode\EventLoop\Callback;
  * @see https://github.com/revoltphp/event-loop
  *
  * @since 4.0.0
+ *
+ * @api
  */
 enum CallbackType: string
 {
