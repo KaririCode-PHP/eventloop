@@ -62,7 +62,7 @@
                 "version": "5.0",
                 "level": 1
             },
-            "spec": "4.3.3",
+            "spec": "4.6.0",
             "error-code-range": "EL 2000–2499"
         },
         "branch-alias": {
