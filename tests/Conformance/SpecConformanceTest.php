@@ -239,7 +239,7 @@ final class SpecConformanceTest extends TestCase
             }
 
             self::assertGreaterThan(0, $factories, $type->getName());
-            self::assertSame(0, preg_match('/new self\(\s*+(?!EventLoopCode::)/', $source), $type->getName() . ': every code is an EventLoopCode case');
+            self::assertSame(0, preg_match('/new self\(\s*+(?!(?:(?:error)?[cC]ode:\s*+)?EventLoopCode::)/', $source), $type->getName() . ': every code is an EventLoopCode case');
             self::assertFalse(self::interpolates($source), $type->getName() . ': no interpolated values; identifiers go through quote() (E-047)');
         }
     }
@@ -366,7 +366,7 @@ final class SpecConformanceTest extends TestCase
         self::assertSame(
             [
                 'php' => '^8.4',
-                'kariricode/async-primitives' => '^4.1',
+                'kariricode/async-primitives' => '^5.0',
                 'kariricode/contract' => '^2.11',
                 'kariricode/exception' => '^2.0.2',
             ],

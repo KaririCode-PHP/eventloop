@@ -6,7 +6,7 @@ namespace KaririCode\EventLoop\Tests\Unit\Property;
 
 use Eris\Generators;
 use Eris\TestTrait;
-use KaririCode\EventLoop\Timer\TimerScheduler;
+use KaririCode\EventLoop\Core\Timer\TimerScheduler;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 

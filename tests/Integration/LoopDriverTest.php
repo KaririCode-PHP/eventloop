@@ -4,18 +4,18 @@ declare(strict_types=1);
 
 namespace KaririCode\EventLoop\Tests\Integration;
 
-use KaririCode\EventLoop\Adapter\LoopBackend;
-use KaririCode\EventLoop\Adapter\NativeAdapter;
-use KaririCode\EventLoop\Callback\CallbackRegistry;
+use KaririCode\EventLoop\Core\Adapter\LoopBackend;
+use KaririCode\EventLoop\Core\Adapter\NativeAdapter;
+use KaririCode\EventLoop\Core\Callback\CallbackRegistry;
+use KaririCode\EventLoop\Core\Signal\SignalWatcher;
+use KaririCode\EventLoop\Core\Stream\StreamWatcher;
+use KaririCode\EventLoop\Core\Timer\TimerScheduler;
 use KaririCode\EventLoop\Exception\InvalidStreamException;
 use KaririCode\EventLoop\Exception\LoopMisuseException;
 use KaririCode\EventLoop\Exception\UnknownCallbackException;
 use KaririCode\EventLoop\Exception\UnsupportedSignalException;
 use KaririCode\EventLoop\LoopDriver;
 use KaririCode\EventLoop\LoopFactory;
-use KaririCode\EventLoop\Signal\SignalWatcher;
-use KaririCode\EventLoop\Stream\StreamWatcher;
-use KaririCode\EventLoop\Timer\TimerScheduler;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\RequiresFunction;
 use PHPUnit\Framework\TestCase;

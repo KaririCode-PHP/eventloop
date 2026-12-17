@@ -6,7 +6,7 @@ namespace KaririCode\EventLoop\Integration;
 
 use KaririCode\AsyncPrimitives\Contract\MetricsCollector;
 use KaririCode\EventLoop\Contract\EventLoop;
-use KaririCode\EventLoop\Fiber\Suspension;
+use KaririCode\EventLoop\Core\Fiber\Suspension;
 
 /**
  * An EventLoop decorator that publishes watcher gauges and counters to a
@@ -35,7 +35,7 @@ use KaririCode\EventLoop\Fiber\Suspension;
  *
  * Example:
  *
- *     use KaririCode\AsyncPrimitives\Monitor\InMemoryMetricsCollector;
+ *     use KaririCode\AsyncPrimitives\Core\Monitor\InMemoryMetricsCollector;
  *     use KaririCode\EventLoop\Integration\LoopMetricsBridge;
  *     use KaririCode\EventLoop\LoopFactory;
  *

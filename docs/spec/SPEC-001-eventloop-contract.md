@@ -26,21 +26,21 @@ adapter.
 | `Contract` | `LoopAdapter` | The I/O backend SPI (§12) |
 | (root) | `LoopDriver` | The `EventLoop` implementation |
 | (root) | `LoopFactory` | `create()`: a `LoopDriver` on the native adapter |
-| `Adapter` | `LoopBackend` | An adapter with the watchers it drives |
-| `Adapter` | `NativeAdapter` | The adapter on `stream_select()` and `usleep()` |
-| `Timer` | `TimerScheduler` | Timers on the monotonic clock, in due order |
-| `Timer` | `TimerEntry` | One scheduled firing (internal) |
-| `Stream` | `StreamWatcher` | Readable and writable watchers, keyed by callback id |
-| `Signal` | `SignalWatcher` | Signal watchers, dispatched on the loop |
-| `Callback` | `CallbackRegistry` | Every callback and its two flags (internal) |
-| `Callback` | `CallbackEntry` | One registered callback (internal) |
-| `Callback` | `CallbackType` | What triggers a callback; prefixes its id |
-| `Fiber` | `Suspension` | A single-use wait (§10) |
-| `Fiber` | `FiberLocal` | A value per fiber (§10.4) |
-| `Cancellation` | `CancellationSource` | Cancels its token (§11) |
-| `Cancellation` | `CancellationToken` | What operations check and subscribe to |
-| `Cancellation` | `CompositeCancellation` | Cancelled when any of its tokens is |
-| `Cancellation` | `TimeoutCancellation` | Cancelled when a time runs out |
+| `Core\Adapter` | `LoopBackend` | An adapter with the watchers it drives |
+| `Core\Adapter` | `NativeAdapter` | The adapter on `stream_select()` and `usleep()` |
+| `Core\Timer` | `TimerScheduler` | Timers on the monotonic clock, in due order |
+| `Core\Timer` | `TimerEntry` | One scheduled firing (internal) |
+| `Core\Stream` | `StreamWatcher` | Readable and writable watchers, keyed by callback id |
+| `Core\Signal` | `SignalWatcher` | Signal watchers, dispatched on the loop |
+| `Core\Callback` | `CallbackRegistry` | Every callback and its two flags (internal) |
+| `Core\Callback` | `CallbackEntry` | One registered callback (internal) |
+| `Core\Callback` | `CallbackType` | What triggers a callback; prefixes its id |
+| `Core\Fiber` | `Suspension` | A single-use wait (§10) |
+| `Core\Fiber` | `FiberLocal` | A value per fiber (§10.4) |
+| `Core\Cancellation` | `CancellationSource` | Cancels its token (§11) |
+| `Core\Cancellation` | `CancellationToken` | What operations check and subscribe to |
+| `Core\Cancellation` | `CompositeCancellation` | Cancelled when any of its tokens is |
+| `Core\Cancellation` | `TimeoutCancellation` | Cancelled when a time runs out |
 | `Integration` | `LoopMetricsBridge` | An `EventLoop` decorator that writes metrics (§13) |
 | `Exception` | `EventLoopCode` | The EL codes 2000–2499 (§14) |
 | `Exception` | `LoopMisuseException` | Configuration family |

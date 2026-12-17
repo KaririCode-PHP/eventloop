@@ -1,0 +1,139 @@
+<?php
+
+declare(strict_types=1);
+
+namespace KaririCode\EventLoop\Core\Adapter;
+
+use KaririCode\EventLoop\Contract\LoopAdapter;
+use KaririCode\EventLoop\Core\Signal\SignalWatcher;
+use KaririCode\EventLoop\Core\Stream\StreamWatcher;
+use KaririCode\EventLoop\Core\Timer\TimerScheduler;
+
+/**
+ * The adapter of plain PHP: one tick runs the deferred callbacks, the due
+ * timers and the signals that arrived, then waits in stream_select() — or
+ * usleep() when no stream is watched — until a stream is ready, the next
+ * timer is due or the wait limit passes. A signal interrupts the wait.
+ *
+ * Preconditions: the scheduler and watchers are the ones LoopDriver
+ * registers on (LoopBackend). The wait is 0 while deferred work is queued,
+ * and nothing is waited for when no timer, stream or signal is watched.
+ *
+ * Thread-safety: one adapter per loop, driven from the loop's thread.
+ *
+ * Side effects: runs callbacks; blocks the process in stream_select() or
+ * usleep(); a warning from stream_select() (an interrupted wait) is
+ * absorbed by a scoped error handler and the tick ends early.
+ *
+ * Example:
+ *
+ *     use KaririCode\EventLoop\Core\Adapter\LoopBackend;
+ *
+ *     $backend = LoopBackend::native();
+ *     $backend->adapter->tick(0.05); // nothing watched: returns at once
+ *
+ * References: ADR-001 (Composition-Based Loop Architecture); ADR-006
+ * (Signals, EINTR and the Error Handler); ADR-010 (The Native Adapter
+ * Only); PHP manual, stream_select().
+ *
+ * @see https://www.php.net/manual/en/function.stream-select.php
+ *
+ * @since 4.0.0
+ *
+ * @api
+ */
+final class NativeAdapter implements LoopAdapter
+{
+    /** @var list<\Closure(): mixed> */
+    private array $deferred = [];
+
+    public function __construct(
+        private readonly TimerScheduler $timers,
+        private readonly StreamWatcher $streams,
+        private readonly SignalWatcher $signals,
+    ) {}
+
+    #[\Override]
+    public function enqueueTick(callable $callback): void
+    {
+        $this->deferred[] = $callback(...);
+    }
+
+    #[\Override]
+    public function tick(float $maxWait): void
+    {
+        $this->runDeferred();
+        $this->timers->tick(TimerScheduler::now());
+        $this->signals->processPending();
+
+        $wait = $this->waitLimit($maxWait);
+
+        if ($wait !== null) {
+            $this->wait($wait);
+            $this->signals->processPending();
+        }
+    }
+
+    // ── Internal ─────────────────────────────────────────────────────────
+
+    private function runDeferred(): void
+    {
+        // Callbacks deferred while these run wait for the next tick
+        $batch = $this->deferred;
+        $this->deferred = [];
+
+        foreach ($batch as $callback) {
+            $callback();
+        }
+    }
+
+    /** Seconds to wait, or null when nothing is watched and there is nothing to wait for. */
+    private function waitLimit(float $maxWait): ?float
+    {
+        if ($this->deferred !== []) {
+            return 0.0;
+        }
+
+        $nextTimer = $this->timers->nextFireDelay(TimerScheduler::now());
+
+        if ($nextTimer !== null) {
+            return min($nextTimer, $maxWait);
+        }
+
+        return $this->streams->hasStreams() || $this->signals->hasListeners() ? $maxWait : null;
+    }
+
+    private function wait(float $seconds): void
+    {
+        $read = $this->streams->readStreams;
+        $write = $this->streams->writeStreams;
+
+        if ($read === [] && $write === []) {
+            usleep((int) ($seconds * 1e6)); // a signal ends it early
+
+            return;
+        }
+
+        $except = null;
+        $whole = (int) $seconds;
+        $micro = (int) (($seconds - (float) $whole) * 1e6);
+
+        // An interrupted select warns and returns false; processPending() right after it dispatches the signal
+        set_error_handler(static fn(): bool => true);
+
+        try {
+            $ready = stream_select($read, $write, $except, $whole, $micro);
+        } finally {
+            restore_error_handler();
+        }
+
+        if ($ready !== false && $ready > 0) {
+            $this->streams->dispatch($read, $write);
+        }
+    }
+
+    /** @psalm-suppress PropertyNotSetInConstructor virtual: computed by its get hook, nothing is stored */
+    public string $name {
+        get => 'native';
+    }
+}

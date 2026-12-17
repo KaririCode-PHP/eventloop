@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\EventLoop\Tests\Integration;
 
-use KaririCode\AsyncPrimitives\Monitor\InMemoryMetricsCollector;
+use KaririCode\AsyncPrimitives\Core\Monitor\InMemoryMetricsCollector;
 use KaririCode\EventLoop\Integration\LoopMetricsBridge;
 use KaririCode\EventLoop\LoopDriver;
 use PHPUnit\Framework\Attributes\CoversClass;

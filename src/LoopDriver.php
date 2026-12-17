@@ -4,17 +4,17 @@ declare(strict_types=1);
 
 namespace KaririCode\EventLoop;
 
-use KaririCode\EventLoop\Adapter\LoopBackend;
-use KaririCode\EventLoop\Callback\CallbackEntry;
-use KaririCode\EventLoop\Callback\CallbackRegistry;
-use KaririCode\EventLoop\Callback\CallbackType;
 use KaririCode\EventLoop\Contract\EventLoop;
 use KaririCode\EventLoop\Contract\LoopAdapter;
+use KaririCode\EventLoop\Core\Adapter\LoopBackend;
+use KaririCode\EventLoop\Core\Callback\CallbackEntry;
+use KaririCode\EventLoop\Core\Callback\CallbackRegistry;
+use KaririCode\EventLoop\Core\Callback\CallbackType;
+use KaririCode\EventLoop\Core\Fiber\Suspension;
+use KaririCode\EventLoop\Core\Signal\SignalWatcher;
+use KaririCode\EventLoop\Core\Stream\StreamWatcher;
+use KaririCode\EventLoop\Core\Timer\TimerScheduler;
 use KaririCode\EventLoop\Exception\LoopMisuseException;
-use KaririCode\EventLoop\Fiber\Suspension;
-use KaririCode\EventLoop\Signal\SignalWatcher;
-use KaririCode\EventLoop\Stream\StreamWatcher;
-use KaririCode\EventLoop\Timer\TimerScheduler;
 
 /**
  * The EventLoop: a callback registry over a timer scheduler, stream and
@@ -278,7 +278,7 @@ final class LoopDriver implements EventLoop
     #[\Override]
     public function createSuspension(): Suspension
     {
-        return new Suspension($this->run(...), $this->stop(...), $this->isRunning(...));
+        return new Suspension(runLoop: $this->run(...), stopLoop: $this->stop(...), loopIsRunning: $this->isRunning(...));
     }
 
     #[\Override]
@@ -319,13 +319,13 @@ final class LoopDriver implements EventLoop
                 $this->adapter->enqueueTick($this->deferred($id, $callback));
                 break;
             case CallbackType::Readable:
-                $this->streams->addRead($this->streamOf[$id], $id, fn(mixed $stream) => $this->invoke($callback, $stream));
+                $this->streams->addRead(stream: $this->streamOf[$id], key: $id, callback: fn(mixed $stream) => $this->invoke($callback, $stream));
                 break;
             case CallbackType::Writable:
-                $this->streams->addWrite($this->streamOf[$id], $id, fn(mixed $stream) => $this->invoke($callback, $stream));
+                $this->streams->addWrite(stream: $this->streamOf[$id], key: $id, callback: fn(mixed $stream) => $this->invoke($callback, $stream));
                 break;
             case CallbackType::Signal:
-                $this->signals->add($this->signalOf[$id], $id, fn(int $signal) => $this->invoke($callback, $signal));
+                $this->signals->add(signal: $this->signalOf[$id], key: $id, callback: fn(int $signal) => $this->invoke($callback, $signal));
                 break;
         }
     }

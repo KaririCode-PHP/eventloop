@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace KaririCode\EventLoop\Contract;
 
+use KaririCode\EventLoop\Core\Fiber\Suspension;
 use KaririCode\EventLoop\Exception\InvalidStreamException;
 use KaririCode\EventLoop\Exception\LoopMisuseException;
 use KaririCode\EventLoop\Exception\UnknownCallbackException;
 use KaririCode\EventLoop\Exception\UnsupportedSignalException;
-use KaririCode\EventLoop\Fiber\Suspension;
 
 /**
  * A non-blocking event loop: one-shot and periodic timers, stream readiness,
