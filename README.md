@@ -153,9 +153,9 @@ longer resume throws instead of returning null (2003).
 ## Cancellation
 
 ```php
-use KaririCode\EventLoop\Cancellation\CancellationSource;
-use KaririCode\EventLoop\Cancellation\CompositeCancellation;
-use KaririCode\EventLoop\Cancellation\TimeoutCancellation;
+use KaririCode\EventLoop\Core\Cancellation\CancellationSource;
+use KaririCode\EventLoop\Core\Cancellation\CompositeCancellation;
+use KaririCode\EventLoop\Core\Cancellation\TimeoutCancellation;
 use KaririCode\EventLoop\Exception\CancelledException;
 
 $shutdown = new CancellationSource();           // cancelled by the worker's SIGTERM callback, say
@@ -184,7 +184,7 @@ the first failure.
 
 ```php
 // illustrative — $flush is your metrics exporter
-use KaririCode\AsyncPrimitives\Monitor\InMemoryMetricsCollector;
+use KaririCode\AsyncPrimitives\Core\Monitor\InMemoryMetricsCollector;
 use KaririCode\EventLoop\Integration\LoopMetricsBridge;
 use KaririCode\EventLoop\LoopFactory;
 
@@ -248,7 +248,7 @@ The ASVS 5.0 requirements, one by one, with the tests behind them:
 
 ## Compatibility
 
-The 23 public types tagged `@api` are covered: within 4.x, a release does not remove or rename a type, a public method, a public property, a constant or an enum case, and does not change a signature in a way that breaks a caller (KaririCode Specification 4.6 §32.3). The 3 types tagged `@internal` are implementation: other packages do not use them, and they may change in any release. Message texts, performance and cache or serialized formats are not part of the promise.
+The 23 public types tagged `@api` are covered: within 5.x, a release does not remove or rename a type, a public method, a public property, a constant or an enum case, and does not change a signature in a way that breaks a caller (KaririCode Specification 4.6 §32.3). The 3 types tagged `@internal` are implementation: other packages do not use them, and they may change in any release. Message texts, performance and cache or serialized formats are not part of the promise.
 
 ## Development
 

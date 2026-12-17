@@ -29,7 +29,7 @@
     },
     "require": {
         "php": "^8.4",
-        "kariricode/async-primitives": "^4.1",
+        "kariricode/async-primitives": "^5.0",
         "kariricode/contract": "^2.11",
         "kariricode/exception": "^2.0.2"
     },
@@ -66,7 +66,7 @@
             "error-code-range": "EL 2000–2499"
         },
         "branch-alias": {
-            "dev-main": "4.x-dev"
+            "dev-main": "5.x-dev"
         }
     },
     "scripts": {
