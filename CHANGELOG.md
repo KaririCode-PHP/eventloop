@@ -34,6 +34,8 @@ names and their code, and only their namespaces change.
   in `src/` names them (§30): 11 calls.
 - Requires kariricode/async-primitives ^5.0, which moved its folders the
   same way.
+- The lock moves to kariricode/async-primitives 5.0.0,
+  kariricode/contract 2.16.1 and kariricode/exception 2.1.12.
 
 ### Added
 
