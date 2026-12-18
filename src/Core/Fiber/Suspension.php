@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace KaririCode\EventLoop\Core\Fiber;
 
-use KaririCode\EventLoop\Exception\LoopMisuseException;
+use KaririCode\EventLoop\Exception\LoopEndedWhileSuspendedException;
+use KaririCode\EventLoop\Exception\MainSuspendedWhileRunningException;
+use KaririCode\EventLoop\Exception\SuspensionResumedTwiceException;
+use KaririCode\EventLoop\Exception\SuspensionReusedException;
 
 /**
  * One wait for one result, written as straight-line code: suspend() parks
@@ -84,13 +87,13 @@ final class Suspension
         }
 
         if ($this->state !== self::WAITING) {
-            throw LoopMisuseException::suspensionReused();
+            throw SuspensionReusedException::suspendedAgain();
         }
 
         $fiber = \Fiber::getCurrent();
 
         if ($fiber === null && ($this->loopIsRunning)()) {
-            throw LoopMisuseException::mainSuspendedWhileRunning();
+            throw MainSuspendedWhileRunningException::fromACallback();
         }
 
         $this->state = self::SUSPENDED;
@@ -109,7 +112,7 @@ final class Suspension
         if ($this->isSuspended()) {
             $this->state = self::DELIVERED;
 
-            throw LoopMisuseException::loopEndedWhileSuspended();
+            throw LoopEndedWhileSuspendedException::beforeResume();
         }
 
         return $this->deliver();
@@ -142,7 +145,7 @@ final class Suspension
     private function settle(mixed $value, ?\Throwable $error): void
     {
         if ($this->state >= self::SETTLED) {
-            throw LoopMisuseException::suspensionResumedTwice();
+            throw SuspensionResumedTwiceException::resumed();
         }
 
         // Set by suspend() only: a waiting suspension has nothing to wake

@@ -4,7 +4,7 @@
 **Date:** 2026-11-27
 **Status:** Normative
 **Implements:** ARFA 1.3 P4 (Protocol Agnosticism); ADR-001 to ADR-004,
-ADR-006 to ADR-008, ADR-010 to ADR-012
+ADR-006 to ADR-008, ADR-010 to ADR-013
 
 This specification replaces SPEC-001 to SPEC-005 of the 4.1 line. The key
 words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
@@ -43,17 +43,20 @@ adapter.
 | `Core\Cancellation` | `TimeoutCancellation` | Cancelled when a time runs out |
 | `Integration` | `LoopMetricsBridge` | An `EventLoop` decorator that writes metrics (§13) |
 | `Exception` | `EventLoopCode` | The EL codes 2000–2499 (§14) |
-| `Exception` | `LoopMisuseException` | Configuration family |
+| `Exception` | `LoopMisuseException` | The interface of 2000–2004, 2100 and 2450 (Configuration) |
+| `Exception` | `CancelledException` | The interface of 2400–2401 (Runtime) |
+| `Exception` | `UnsupportedSignalException` | The interface of 2300–2301 (Configuration) |
+| `Exception` | `SuspensionResumedTwiceException`, `SuspensionReusedException`, `MainSuspendedWhileRunningException`, `LoopEndedWhileSuspendedException`, `RunWhileRunningException`, `InvalidDelayException`, `CompositeTooSmallException` | Configuration family, one per code (§14) |
 | `Exception` | `UnknownCallbackException` | NotFound family |
 | `Exception` | `InvalidStreamException` | Configuration family |
-| `Exception` | `UnsupportedSignalException` | Configuration family |
-| `Exception` | `CancelledException` | Runtime family |
+| `Exception` | `SignalsUnavailableException`, `SignalNotCatchableException` | Configuration family |
+| `Exception` | `OperationCancelledException`, `OperationTimedOutException` | Runtime family |
 
 The public API is every type and member not marked `@internal`.
 
 ## 3. Lifecycle
 
-- `run()` MUST throw `LoopMisuseException` 2004 when the loop is already
+- `run()` MUST throw `RunWhileRunningException` 2004 when the loop is already
   running; it is not reentrant.
 - Each iteration of `run()` drains the microtasks, runs one adapter tick
   (§9) with a wait of at most 50 ms, and cancels the callbacks of watched
@@ -70,7 +73,7 @@ The public API is every type and member not marked `@internal`.
 - `delay($seconds, $callback)` runs `$callback` once, `$seconds` from now;
   `repeat($interval, $callback)` runs it every `$interval` seconds until it
   is cancelled. Both MUST refuse a negative, infinite or NAN time with
-  `LoopMisuseException` 2100 and leave nothing registered.
+  `InvalidDelayException` 2100 and leave nothing registered.
 - Times are measured on the monotonic clock (`hrtime()`); a change of the
   wall clock MUST NOT move a timer.
 - Timers fire in due order and, for the same due time, in the order they
@@ -116,9 +119,9 @@ The public API is every type and member not marked `@internal`.
   the process receives `$signal`, never inside the pcntl handler. A signal
   received several times before the loop dispatches it runs its callbacks
   once.
-- It MUST refuse every signal without ext-pcntl (`UnsupportedSignalException`
+- It MUST refuse every signal without ext-pcntl (`SignalsUnavailableException`
   2300), and SIGKILL, SIGSTOP and numbers outside the platform's range with
-  2301, leaving nothing registered.
+  `SignalNotCatchableException` 2301, leaving nothing registered.
 - The first callback for a signal installs the loop's handler; when the last
   one is cancelled or disabled, the handler that was there before is put
   back. Asynchronous signals are never turned on.
@@ -198,18 +201,18 @@ go when the fiber does.
 ## 11. Cancellation
 
 - `CancellationSource::cancel($reason = '')` cancels its token with
-  `CancelledException` 2400. `CancellationToken` offers `isCancelled()`,
+  `OperationCancelledException` 2400, whose `$reason` is the reason given. `CancellationToken` offers `isCancelled()`,
   `throwIfCancelled()`, `onCancel($listener)` (returns a subscription id; runs
   at once if already cancelled) and `unsubscribe($id)`.
 - The first cancellation wins. Cancelling runs every listener, in
   subscription order, even when one throws, then rethrows the first
   throwable.
 - `new CompositeCancellation(...$tokens)` needs at least two tokens
-  (`LoopMisuseException` 2450); its token is cancelled with the exception of
+  (`CompositeTooSmallException` 2450); its token is cancelled with the exception of
   the first source token cancelled, at once if one already is. `dispose()`
   unsubscribes from the sources.
 - `new TimeoutCancellation($loop, $seconds)` cancels its token with
-  `CancelledException` 2401 when the time runs out. Its timer is
+  `OperationTimedOutException` 2401 when the time runs out. Its timer is
   unreferenced, so it never keeps `run()` alive; `dispose()` cancels the
   timer and leaves the token as it is.
 
@@ -239,7 +242,13 @@ the native adapter. Other adapters belong in their own packages (ADR-010).
 
 Every exception implements one kariricode/contract family and extends the
 matching kariricode/exception base; its code is an `EventLoopCode` case
-from block 2000–2499 (prefix EL). The table of codes is ADR-008's. Without
+from block 2000–2499 (prefix EL). The table of codes is ADR-008's. Each code
+MUST have one final class whose private constructor fixes it, and each rule
+one named constructor whose message names the rule, never an id or a value
+the caller gave; what varies is typed data on the failure (ADR-013,
+`ExceptionShapeTest`, `ExceptionCatalogueTest`). `LoopMisuseException`,
+`CancelledException` and `UnsupportedSignalException` are the interfaces of
+their blocks. Without
 an error handler (`handleErrorsWith()`), an exception thrown by a callback
 leaves `run()`; with one, the handler receives it and the loop goes on, and
 an exception the handler throws leaves `run()`.

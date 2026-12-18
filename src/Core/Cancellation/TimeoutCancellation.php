@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace KaririCode\EventLoop\Core\Cancellation;
 
 use KaririCode\EventLoop\Contract\EventLoop;
-use KaririCode\EventLoop\Exception\CancelledException;
+use KaririCode\EventLoop\Exception\OperationTimedOutException;
 
 /**
  * A token cancelled by a timer: after $timeout seconds it is cancelled
- * with CancelledException::timedOut() (2401), unless dispose() came first.
+ * with OperationTimedOutException::after() (2401), unless dispose() came first.
  * The timer is unreferenced, so a pending timeout never keeps run() alive
  * on its own.
  *
@@ -56,7 +56,7 @@ final class TimeoutCancellation
         $this->token = $token;
         $this->timerId = $loop->delay($timeout, function () use ($token, $timeout): void {
             $this->timerId = null;
-            $token->trigger(CancelledException::timedOut($timeout));
+            $token->trigger(OperationTimedOutException::after($timeout));
         });
         $loop->unreference($this->timerId);
     }

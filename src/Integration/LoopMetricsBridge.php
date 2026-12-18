@@ -89,7 +89,7 @@ final class LoopMetricsBridge implements EventLoop
     #[\Override]
     public function delay(float $seconds, callable $callback): string
     {
-        /** @var string|null $callbackId assigned right after registration; a delay never runs synchronously */
+        /** @var string|null $callbackId PHPStan and Psalm do not see the assignment after the closure takes it by reference (E-077); a delay never runs synchronously. */
         $callbackId = null;
         $callbackId = $this->loop->delay($seconds, function () use (&$callbackId, $callback): void {
             if ($callbackId !== null) {

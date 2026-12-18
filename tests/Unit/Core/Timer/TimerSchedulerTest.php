@@ -9,14 +9,15 @@ use KaririCode\EventLoop\Core\Timer\TimerScheduler;
 use KaririCode\EventLoop\Exception\LoopMisuseException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(TimerScheduler::class)]
 #[CoversClass(TimerEntry::class)]
-#[CoversClass(LoopMisuseException::class)]
 final class TimerSchedulerTest extends TestCase
 {
-    public function testATimerFiresOnceWhenDueAndIsForgotten(): void
+    #[Test]
+    public function aTimerFiresOnceWhenDueAndIsForgotten(): void
     {
         $timers = new TimerScheduler();
         $fired = 0;
@@ -32,7 +33,8 @@ final class TimerSchedulerTest extends TestCase
         self::assertCount(0, $timers);
     }
 
-    public function testAPeriodicTimerFiresAtMostOncePerTick(): void
+    #[Test]
+    public function aPeriodicTimerFiresAtMostOncePerTick(): void
     {
         $timers = new TimerScheduler();
         $fired = 0;
@@ -47,7 +49,8 @@ final class TimerSchedulerTest extends TestCase
         self::assertCount(1, $timers);
     }
 
-    public function testTimersFireInDueOrderThenInTheOrderTheyWereScheduled(): void
+    #[Test]
+    public function timersFireInDueOrderThenInTheOrderTheyWereScheduled(): void
     {
         $timers = new TimerScheduler();
         $order = [];
@@ -63,7 +66,8 @@ final class TimerSchedulerTest extends TestCase
         self::assertSame(['early', 'first', 'second', 'third', 'late'], $order);
     }
 
-    public function testATimerFiresAtExactlyItsDueTime(): void
+    #[Test]
+    public function aTimerFiresAtExactlyItsDueTime(): void
     {
         $timers = new TimerScheduler();
         $timers->addTimer(0.5, static fn(): null => null);
@@ -74,7 +78,8 @@ final class TimerSchedulerTest extends TestCase
         self::assertSame(1, $timers->tick($due));
     }
 
-    public function testPeriodicTimersRescheduledToTheSameTimeKeepTheirOrder(): void
+    #[Test]
+    public function periodicTimersRescheduledToTheSameTimeKeepTheirOrder(): void
     {
         $timers = new TimerScheduler();
         $order = [];
@@ -92,7 +97,8 @@ final class TimerSchedulerTest extends TestCase
         self::assertSame(['a', 'b', 'a', 'b'], $order);
     }
 
-    public function testACancelledTimerNeverFires(): void
+    #[Test]
+    public function aCancelledTimerNeverFires(): void
     {
         $timers = new TimerScheduler();
         $fired = false;
@@ -109,7 +115,8 @@ final class TimerSchedulerTest extends TestCase
         self::assertNull($timers->nextFireDelay(TimerScheduler::now()), 'the cancelled entry is dropped from the top');
     }
 
-    public function testAPeriodicTimerCanCancelItselfFromItsCallback(): void
+    #[Test]
+    public function aPeriodicTimerCanCancelItselfFromItsCallback(): void
     {
         $timers = new TimerScheduler();
         $fired = 0;
@@ -126,7 +133,8 @@ final class TimerSchedulerTest extends TestCase
         self::assertTrue($timers->isEmpty());
     }
 
-    public function testATimerAddedByACallbackWaitsForTheNextTick(): void
+    #[Test]
+    public function aTimerAddedByACallbackWaitsForTheNextTick(): void
     {
         $timers = new TimerScheduler();
         $fired = [];
@@ -145,7 +153,8 @@ final class TimerSchedulerTest extends TestCase
         self::assertSame(['outer', 'inner'], $fired);
     }
 
-    public function testTheNextDelayIsZeroForAnOverdueTimerAndNullWithoutTimers(): void
+    #[Test]
+    public function theNextDelayIsZeroForAnOverdueTimerAndNullWithoutTimers(): void
     {
         $timers = new TimerScheduler();
         self::assertNull($timers->nextFireDelay(TimerScheduler::now()));
@@ -160,7 +169,8 @@ final class TimerSchedulerTest extends TestCase
         self::assertSame(0.0, $timers->nextFireDelay($now + 60.0));
     }
 
-    public function testTheClockIsMonotonicSeconds(): void
+    #[Test]
+    public function theClockIsMonotonicSeconds(): void
     {
         $before = TimerScheduler::now();
         usleep(10_000);
@@ -179,7 +189,8 @@ final class TimerSchedulerTest extends TestCase
     }
 
     #[DataProvider('invalidDelays')]
-    public function testADelayMustBeAFiniteNumberOfSecondsZeroOrMore(float $seconds): void
+    #[Test]
+    public function aDelayMustBeAFiniteNumberOfSecondsZeroOrMore(float $seconds): void
     {
         $timers = new TimerScheduler();
 

@@ -132,7 +132,7 @@ final class NativeAdapter implements LoopAdapter
         }
     }
 
-    /** @psalm-suppress PropertyNotSetInConstructor virtual: computed by its get hook, nothing is stored */
+    /** @psalm-suppress PropertyNotSetInConstructor Psalm takes a property with only a get hook for a stored one (E-077) */
     public string $name {
         get => 'native';
     }

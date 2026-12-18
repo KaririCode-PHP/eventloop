@@ -1,0 +1,51 @@
+<?php
+
+declare(strict_types=1);
+
+namespace KaririCode\EventLoop\Exception;
+
+use KaririCode\Exception\ConfigurationException;
+
+/**
+ * A suspension in {main} asked to run the loop from inside a callback of
+ * the running loop.
+ *
+ * One final class per failure (KaririCode Specification 4.8.1 §8.4,
+ * ADR-013): a kariricode/contract Configuration failure, code 2002
+ * (EventLoopCode::MainSuspendedWhileRunning). Its private constructor
+ * fixes the code; each named constructor states one rule. It implements
+ * LoopMisuseException, so a catch of that name takes it with the other
+ * failures of its block.
+ *
+ * Preconditions: built only by its named constructors; a message names
+ * the rule, never an id or a value the caller gave: what varies is typed
+ * data on the failure (E-047).
+ *
+ * Thread-safety: an exception belongs to the call that threw it.
+ *
+ * Side effects: none.
+ *
+ * Example:
+ *
+ *     $loop->defer(static fn () => $loop->getSuspension()->suspend());
+ *     $loop->run();   // MainSuspendedWhileRunningException 2002
+ *
+ * References: KaririCode Specification 4.8.1 §8.4, E-047, E-073, E-074;
+ * ADR-003 (Fiber-Based Suspension API); ADR-008, ADR-013.
+ *
+ * @see https://github.com/KaririCode-PHP/exception/blob/main/CODE-BLOCKS.md
+ *
+ * @api
+ */
+final class MainSuspendedWhileRunningException extends ConfigurationException implements LoopMisuseException
+{
+    private function __construct(string $message)
+    {
+        parent::__construct(errorCode: EventLoopCode::MainSuspendedWhileRunning, message: $message);
+    }
+
+    public static function fromACallback(): self
+    {
+        return new self('A suspension in {main} cannot run the loop from inside a loop callback; suspend from a fiber.');
+    }
+}

@@ -6,12 +6,14 @@ namespace KaririCode\EventLoop\Tests\Unit\Core\Timer;
 
 use KaririCode\EventLoop\Core\Timer\TimerEntry;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(TimerEntry::class)]
 final class TimerEntryTest extends TestCase
 {
-    public function testItIsDueItsIntervalAfterItWasScheduled(): void
+    #[Test]
+    public function itIsDueItsIntervalAfterItWasScheduled(): void
     {
         $entry = new TimerEntry('tmr_1', 0.5, false, static fn(): null => null, scheduledAt: 10.0, sequence: 3);
 
@@ -19,7 +21,8 @@ final class TimerEntryTest extends TestCase
         self::assertSame(['tmr_1', 0.5, false, 10.0, 3], [$entry->id, $entry->interval, $entry->periodic, $entry->scheduledAt, $entry->sequence]);
     }
 
-    public function testReschedulingKeepsTheTimerAndMovesItsDueTime(): void
+    #[Test]
+    public function reschedulingKeepsTheTimerAndMovesItsDueTime(): void
     {
         $callback = static fn(): null => null;
         $original = new TimerEntry('tmr_2', 2.0, true, $callback, scheduledAt: 1.0, sequence: 1);

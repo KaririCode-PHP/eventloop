@@ -18,6 +18,7 @@ use KaririCode\EventLoop\LoopDriver;
 use KaririCode\EventLoop\LoopFactory;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\RequiresFunction;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(LoopDriver::class)]
@@ -42,7 +43,8 @@ final class LoopDriverTest extends TestCase
         }
     }
 
-    public function testRunReturnsAtOnceWithNothingToDoAndAfterTheLastCallback(): void
+    #[Test]
+    public function runReturnsAtOnceWithNothingToDoAndAfterTheLastCallback(): void
     {
         $loop = LoopFactory::create();
         $loop->run();
@@ -59,7 +61,8 @@ final class LoopDriverTest extends TestCase
         self::assertSame('native', $loop->adapterName);
     }
 
-    public function testCallbacksRunInLoopOrder(): void
+    #[Test]
+    public function callbacksRunInLoopOrder(): void
     {
         $loop = new LoopDriver();
         $order = [];
@@ -84,7 +87,8 @@ final class LoopDriverTest extends TestCase
         self::assertSame(['microtask queued before run', 'defer', 'delay', 'microtask after delay', 'deferred by a defer: next tick'], $order);
     }
 
-    public function testADelayRunsOnceAndARepeatUntilCancelled(): void
+    #[Test]
+    public function aDelayRunsOnceAndARepeatUntilCancelled(): void
     {
         $loop = new LoopDriver();
         $delays = 0;
@@ -104,7 +108,8 @@ final class LoopDriverTest extends TestCase
         self::assertSame(0, $loop->activeTimerCount);
     }
 
-    public function testIdsNameTheirKind(): void
+    #[Test]
+    public function idsNameTheirKind(): void
     {
         $loop = new LoopDriver();
         [$a] = $this->pair();
@@ -120,7 +125,8 @@ final class LoopDriverTest extends TestCase
         self::assertSame(['delay_1', 'repeat_2', 'defer_3', 'readable_4', 'writable_5'], $ids);
     }
 
-    public function testAOneShotCallbackIsUnregisteredBeforeItRuns(): void
+    #[Test]
+    public function aOneShotCallbackIsUnregisteredBeforeItRuns(): void
     {
         $loop = new LoopDriver();
         $id = '';
@@ -141,7 +147,8 @@ final class LoopDriverTest extends TestCase
         $loop->reference($id);
     }
 
-    public function testADisabledTimerNeitherRunsNorKeepsTheLoopAlive(): void
+    #[Test]
+    public function aDisabledTimerNeitherRunsNorKeepsTheLoopAlive(): void
     {
         $loop = new LoopDriver();
         $fired = false;
@@ -159,7 +166,8 @@ final class LoopDriverTest extends TestCase
         self::assertSame(0, $loop->activeTimerCount, 'disabling takes it off the scheduler');
     }
 
-    public function testEnablingAnEnabledCallbackChangesNothing(): void
+    #[Test]
+    public function enablingAnEnabledCallbackChangesNothing(): void
     {
         $loop = new LoopDriver();
         $runs = [];
@@ -173,7 +181,8 @@ final class LoopDriverTest extends TestCase
         self::assertCount(1, $runs, 'armed once');
     }
 
-    public function testTheBackendItIsGivenIsTheOneItDrives(): void
+    #[Test]
+    public function theBackendItIsGivenIsTheOneItDrives(): void
     {
         $backend = LoopBackend::native();
         $loop = new LoopDriver($backend);
@@ -185,7 +194,8 @@ final class LoopDriverTest extends TestCase
         self::assertCount(0, $backend->timers);
     }
 
-    public function testEnablingADelayStartsItsFullDelayAgain(): void
+    #[Test]
+    public function enablingADelayStartsItsFullDelayAgain(): void
     {
         $loop = new LoopDriver();
         $firedAt = null;
@@ -205,7 +215,8 @@ final class LoopDriverTest extends TestCase
         self::assertSame(0, $loop->activeTimerCount);
     }
 
-    public function testADisabledRepeatPausesAndResumes(): void
+    #[Test]
+    public function aDisabledRepeatPausesAndResumes(): void
     {
         $loop = new LoopDriver();
         $runs = 0;
@@ -224,7 +235,8 @@ final class LoopDriverTest extends TestCase
         self::assertGreaterThan(0, $runs);
     }
 
-    public function testADisabledDeferRunsOnlyAfterEnable(): void
+    #[Test]
+    public function aDisabledDeferRunsOnlyAfterEnable(): void
     {
         $loop = new LoopDriver();
         $runs = 0;
@@ -240,7 +252,8 @@ final class LoopDriverTest extends TestCase
         self::assertSame(1, $runs);
     }
 
-    public function testAnUnreferencedCallbackRunsButDoesNotKeepTheLoopAlive(): void
+    #[Test]
+    public function anUnreferencedCallbackRunsButDoesNotKeepTheLoopAlive(): void
     {
         $loop = new LoopDriver();
         $runs = 0;
@@ -261,7 +274,8 @@ final class LoopDriverTest extends TestCase
         self::assertSame(0, $loop->activeTimerCount);
     }
 
-    public function testReleasingAnUnknownIdIsANoOpButReactivatingOneIsReported(): void
+    #[Test]
+    public function releasingAnUnknownIdIsANoOpButReactivatingOneIsReported(): void
     {
         $loop = new LoopDriver();
         $loop->cancel('delay_404');
@@ -278,7 +292,8 @@ final class LoopDriverTest extends TestCase
         }
     }
 
-    public function testSeveralCallbacksCanReadOneStream(): void
+    #[Test]
+    public function severalCallbacksCanReadOneStream(): void
     {
         $loop = new LoopDriver();
         [$a, $b] = $this->pair();
@@ -301,7 +316,8 @@ final class LoopDriverTest extends TestCase
         self::assertSame(0, $loop->activeStreamCount);
     }
 
-    public function testAStreamCallbackWaitsAcrossTicksForItsStream(): void
+    #[Test]
+    public function aStreamCallbackWaitsAcrossTicksForItsStream(): void
     {
         $loop = new LoopDriver();
         [$a, $b] = $this->pair();
@@ -319,7 +335,8 @@ final class LoopDriverTest extends TestCase
         self::assertSame(['late'], $read, 'an open stream keeps its callback from tick to tick');
     }
 
-    public function testAWritableStreamRunsItsCallback(): void
+    #[Test]
+    public function aWritableStreamRunsItsCallback(): void
     {
         $loop = new LoopDriver();
         [$a] = $this->pair();
@@ -336,7 +353,8 @@ final class LoopDriverTest extends TestCase
         self::assertSame(4, $written);
     }
 
-    public function testClosingAWatchedStreamCancelsItsCallbacks(): void
+    #[Test]
+    public function closingAWatchedStreamCancelsItsCallbacks(): void
     {
         $loop = new LoopDriver();
         [$a, $b] = $this->pair();
@@ -358,7 +376,8 @@ final class LoopDriverTest extends TestCase
         self::assertLessThan(1.0, (hrtime(true) - $started) / 1e9, 'the closed stream did not keep the loop alive');
     }
 
-    public function testAClosedStreamCannotBeEnabledAgain(): void
+    #[Test]
+    public function aClosedStreamCannotBeEnabledAgain(): void
     {
         $loop = new LoopDriver();
         [$a] = $this->pair();
@@ -377,7 +396,8 @@ final class LoopDriverTest extends TestCase
         $loop->cancel($id);
     }
 
-    public function testARefusedRegistrationLeavesNothingBehind(): void
+    #[Test]
+    public function aRefusedRegistrationLeavesNothingBehind(): void
     {
         $loop = new LoopDriver();
 
@@ -407,7 +427,8 @@ final class LoopDriverTest extends TestCase
     }
 
     #[RequiresFunction('posix_kill')]
-    public function testASignalCallbackRunsOnTheLoop(): void
+    #[Test]
+    public function aSignalCallbackRunsOnTheLoop(): void
     {
         $loop = new LoopDriver();
         $received = [];
@@ -426,7 +447,8 @@ final class LoopDriverTest extends TestCase
     }
 
     #[RequiresFunction('pcntl_signal')]
-    public function testAnUncatchableSignalIsRefused(): void
+    #[Test]
+    public function anUncatchableSignalIsRefused(): void
     {
         $loop = new LoopDriver();
 
@@ -434,7 +456,8 @@ final class LoopDriverTest extends TestCase
         $loop->onSignal(\SIGKILL, static fn(): null => null);
     }
 
-    public function testTheErrorHandlerReceivesWhatCallbacksThrowAndCanBeCleared(): void
+    #[Test]
+    public function theErrorHandlerReceivesWhatCallbacksThrowAndCanBeCleared(): void
     {
         $loop = new LoopDriver();
         $errors = [];
@@ -460,7 +483,8 @@ final class LoopDriverTest extends TestCase
         self::assertFalse($loop->isRunning(), 'an exception does not leave the loop marked as running');
     }
 
-    public function testMicrotasksQueuedByAFailingCallbackStillRun(): void
+    #[Test]
+    public function microtasksQueuedByAFailingCallbackStillRun(): void
     {
         $loop = new LoopDriver();
         $ran = [];
@@ -480,7 +504,8 @@ final class LoopDriverTest extends TestCase
         self::assertSame(['microtask'], $ran);
     }
 
-    public function testAMicrotaskThatThrowsLeavesTheRestQueued(): void
+    #[Test]
+    public function aMicrotaskThatThrowsLeavesTheRestQueued(): void
     {
         $loop = new LoopDriver();
         $ran = [];
@@ -500,7 +525,8 @@ final class LoopDriverTest extends TestCase
         self::assertSame(['second'], $ran);
     }
 
-    public function testMicrotasksQueuedByMicrotasksRunInTheSameDrain(): void
+    #[Test]
+    public function microtasksQueuedByMicrotasksRunInTheSameDrain(): void
     {
         $loop = new LoopDriver();
         $order = [];
@@ -519,7 +545,8 @@ final class LoopDriverTest extends TestCase
         self::assertSame(['callback', 'outer', 'inner'], $order);
     }
 
-    public function testSuspensionsWaitOnThisLoopInMainAndInAFiber(): void
+    #[Test]
+    public function suspensionsWaitOnThisLoopInMainAndInAFiber(): void
     {
         $loop = new LoopDriver();
         $main = $loop->createSuspension();
@@ -541,7 +568,8 @@ final class LoopDriverTest extends TestCase
         self::assertTrue($fiber->isTerminated());
     }
 
-    public function testRunIsNotReentrant(): void
+    #[Test]
+    public function runIsNotReentrant(): void
     {
         $loop = new LoopDriver();
         $caught = null;
@@ -558,7 +586,8 @@ final class LoopDriverTest extends TestCase
         self::assertSame(2004, $caught);
     }
 
-    public function testStopEndsRunAfterTheCurrentTick(): void
+    #[Test]
+    public function stopEndsRunAfterTheCurrentTick(): void
     {
         $loop = new LoopDriver();
         $runs = 0;
@@ -574,7 +603,8 @@ final class LoopDriverTest extends TestCase
         self::assertSame(2, $runs);
     }
 
-    public function testCountsFollowTheWatchers(): void
+    #[Test]
+    public function countsFollowTheWatchers(): void
     {
         $loop = new LoopDriver();
         [$a] = $this->pair();

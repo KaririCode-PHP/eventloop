@@ -9,20 +9,22 @@ use KaririCode\EventLoop\Core\Cancellation\CancellationToken;
 use KaririCode\EventLoop\Core\Cancellation\CompositeCancellation;
 use KaririCode\EventLoop\Core\Cancellation\TimeoutCancellation;
 use KaririCode\EventLoop\Exception\CancelledException;
+use KaririCode\EventLoop\Exception\CompositeTooSmallException;
 use KaririCode\EventLoop\Exception\LoopMisuseException;
+use KaririCode\EventLoop\Exception\OperationCancelledException;
 use KaririCode\EventLoop\LoopDriver;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(CancellationToken::class)]
 #[CoversClass(CancellationSource::class)]
 #[CoversClass(CompositeCancellation::class)]
 #[CoversClass(TimeoutCancellation::class)]
-#[CoversClass(CancelledException::class)]
-#[CoversClass(LoopMisuseException::class)]
 final class CancellationTest extends TestCase
 {
-    public function testATokenIsCancelledOnceWithTheSourcesReason(): void
+    #[Test]
+    public function aTokenIsCancelledOnceWithTheSourcesReason(): void
     {
         $source = new CancellationSource();
         $token = $source->token;
@@ -37,13 +39,15 @@ final class CancellationTest extends TestCase
         try {
             $token->throwIfCancelled();
             self::fail('cancelled');
-        } catch (CancelledException $e) {
+        } catch (OperationCancelledException $e) {
             self::assertSame(2400, $e->getCode());
-            self::assertStringEndsWith('The operation was cancelled: "user closed the tab".', $e->getMessage());
+            self::assertSame('[EL_2400] The operation was cancelled.', $e->getMessage());
+            self::assertSame('user closed the tab', $e->reason, 'the first reason, as data (E-047)');
         }
     }
 
-    public function testWithoutAReasonTheMessageSaysCancelled(): void
+    #[Test]
+    public function withoutAReasonTheMessageSaysCancelled(): void
     {
         $source = new CancellationSource();
         $source->cancel();
@@ -52,7 +56,8 @@ final class CancellationTest extends TestCase
         $source->token->throwIfCancelled();
     }
 
-    public function testListenersRunInOrderOnceAndAtOnceWhenAlreadyCancelled(): void
+    #[Test]
+    public function listenersRunInOrderOnceAndAtOnceWhenAlreadyCancelled(): void
     {
         $source = new CancellationSource();
         $calls = [];
@@ -72,7 +77,8 @@ final class CancellationTest extends TestCase
         self::assertSame(['first 2400', 'second', 'late'], $calls);
     }
 
-    public function testAnUnsubscribedListenerDoesNotRun(): void
+    #[Test]
+    public function anUnsubscribedListenerDoesNotRun(): void
     {
         $source = new CancellationSource();
         $calls = [];
@@ -91,7 +97,8 @@ final class CancellationTest extends TestCase
         self::assertSame(['kept'], $calls);
     }
 
-    public function testEveryListenerRunsEvenIfOneThrowsThenTheFirstFailureSurfaces(): void
+    #[Test]
+    public function everyListenerRunsEvenIfOneThrowsThenTheFirstFailureSurfaces(): void
     {
         $source = new CancellationSource();
         $calls = [];
@@ -120,7 +127,8 @@ final class CancellationTest extends TestCase
         self::assertTrue($source->isCancelled());
     }
 
-    public function testACompositeIsCancelledByAnySourceWithThatSourcesReason(): void
+    #[Test]
+    public function aCompositeIsCancelledByAnySourceWithThatSourcesReason(): void
     {
         foreach ([0, 1, 2] as $which) {
             $sources = [new CancellationSource(), new CancellationSource(), new CancellationSource()];
@@ -131,24 +139,30 @@ final class CancellationTest extends TestCase
             try {
                 $composite->token->throwIfCancelled();
                 self::fail('cancelled by source ' . $which);
-            } catch (CancelledException $e) {
-                self::assertStringContainsString('"source ' . $which . '"', $e->getMessage());
+            } catch (OperationCancelledException $e) {
+                self::assertSame('source ' . $which, $e->reason);
             }
         }
     }
 
-    public function testACompositeOfAnAlreadyCancelledTokenKeepsItsReason(): void
+    #[Test]
+    public function aCompositeOfAnAlreadyCancelledTokenKeepsItsReason(): void
     {
         $done = new CancellationSource();
         $done->cancel('shutdown');
 
         $composite = new CompositeCancellation((new CancellationSource())->token, $done->token);
 
-        $this->expectExceptionMessage('"shutdown"');
-        $composite->token->throwIfCancelled();
+        try {
+            $composite->token->throwIfCancelled();
+            self::fail('cancelled');
+        } catch (OperationCancelledException $e) {
+            self::assertSame('shutdown', $e->reason);
+        }
     }
 
-    public function testADisposedCompositeLeavesItsSourcesAlone(): void
+    #[Test]
+    public function aDisposedCompositeLeavesItsSourcesAlone(): void
     {
         $shutdown = new CancellationSource();
         $request = new CancellationSource();
@@ -161,16 +175,18 @@ final class CancellationTest extends TestCase
         self::assertFalse($composite->token->isCancelled(), 'no listener of the composite was left on the long-lived token');
     }
 
-    public function testACompositeNeedsTwoTokens(): void
+    #[Test]
+    public function aCompositeNeedsTwoTokens(): void
     {
-        $this->expectException(LoopMisuseException::class);
+        $this->expectException(CompositeTooSmallException::class);
         $this->expectExceptionCode(2450);
-        $this->expectExceptionMessage('needs at least two tokens; 1 given.');
+        $this->expectExceptionMessage('[EL_2450] A composite cancellation needs at least two tokens.');
 
         new CompositeCancellation((new CancellationSource())->token);
     }
 
-    public function testATimeoutCancelsTheTokenWithoutKeepingTheLoopAlive(): void
+    #[Test]
+    public function aTimeoutCancelsTheTokenWithoutKeepingTheLoopAlive(): void
     {
         $loop = new LoopDriver();
         $timeout = new TimeoutCancellation($loop, 0.01);
@@ -189,7 +205,8 @@ final class CancellationTest extends TestCase
         $timeout->dispose(); // after firing: nothing to cancel
     }
 
-    public function testAPendingTimeoutDoesNotHoldRun(): void
+    #[Test]
+    public function aPendingTimeoutDoesNotHoldRun(): void
     {
         $loop = new LoopDriver();
         $timeout = new TimeoutCancellation($loop, 60.0);
@@ -204,7 +221,8 @@ final class CancellationTest extends TestCase
         self::assertSame(0, $loop->activeTimerCount);
     }
 
-    public function testADisposedTimeoutNeverCancels(): void
+    #[Test]
+    public function aDisposedTimeoutNeverCancels(): void
     {
         $loop = new LoopDriver();
         $timeout = new TimeoutCancellation($loop, 0.01);
@@ -217,7 +235,8 @@ final class CancellationTest extends TestCase
         self::assertFalse($timeout->token->isCancelled());
     }
 
-    public function testATimeoutMustBeAValidDelay(): void
+    #[Test]
+    public function aTimeoutMustBeAValidDelay(): void
     {
         $this->expectException(LoopMisuseException::class);
         $this->expectExceptionCode(2100);

@@ -9,6 +9,7 @@ use KaririCode\EventLoop\Core\Callback\CallbackRegistry;
 use KaririCode\EventLoop\Core\Callback\CallbackType;
 use KaririCode\EventLoop\Exception\UnknownCallbackException;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(CallbackRegistry::class)]
@@ -17,7 +18,8 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(UnknownCallbackException::class)]
 final class CallbackRegistryTest extends TestCase
 {
-    public function testIdsNameTheTypeAndNeverRepeat(): void
+    #[Test]
+    public function idsNameTheTypeAndNeverRepeat(): void
     {
         $registry = new CallbackRegistry();
         $callback = static fn(): null => null;
@@ -32,7 +34,8 @@ final class CallbackRegistryTest extends TestCase
         self::assertCount(2, $registry);
     }
 
-    public function testANewEntryIsEnabledReferencedAndKeepsTheLoopAlive(): void
+    #[Test]
+    public function aNewEntryIsEnabledReferencedAndKeepsTheLoopAlive(): void
     {
         $registry = new CallbackRegistry();
         self::assertFalse($registry->hasActiveWork());
@@ -45,7 +48,8 @@ final class CallbackRegistryTest extends TestCase
         self::assertTrue($registry->hasActiveWork());
     }
 
-    public function testOnlyEnabledReferencedEntriesKeepTheLoopAlive(): void
+    #[Test]
+    public function onlyEnabledReferencedEntriesKeepTheLoopAlive(): void
     {
         $registry = new CallbackRegistry();
         $a = $registry->register(CallbackType::Repeat, static fn(): null => null);
@@ -71,7 +75,8 @@ final class CallbackRegistryTest extends TestCase
         self::assertFalse($registry->hasActiveWork(), 'counted once, removed once');
     }
 
-    public function testRemovingAnInactiveEntryLeavesTheCountAlone(): void
+    #[Test]
+    public function removingAnInactiveEntryLeavesTheCountAlone(): void
     {
         $registry = new CallbackRegistry();
         $inactive = $registry->register(CallbackType::Delay, static fn(): null => null);
@@ -90,7 +95,8 @@ final class CallbackRegistryTest extends TestCase
         self::assertFalse($registry->hasActiveWork(), 'and it was the only one counted');
     }
 
-    public function testAnUnknownIdIsReportedByEveryOperationButRemove(): void
+    #[Test]
+    public function anUnknownIdIsReportedByEveryOperationButRemove(): void
     {
         $registry = new CallbackRegistry();
 
@@ -100,12 +106,14 @@ final class CallbackRegistryTest extends TestCase
                 self::fail($operation . ' reports an unknown id');
             } catch (UnknownCallbackException $e) {
                 self::assertSame(2050, $e->getCode());
-                self::assertStringContainsString('No callback is registered under "defer_7".', $e->getMessage());
+                self::assertSame('[EL_2050] No callback is registered under that id.', $e->getMessage());
+                self::assertSame('defer_7', $e->callbackId);
             }
         }
     }
 
-    public function testTheTypeValuePrefixesTheId(): void
+    #[Test]
+    public function theTypeValuePrefixesTheId(): void
     {
         self::assertSame(
             ['defer', 'delay', 'repeat', 'readable', 'writable', 'signal'],

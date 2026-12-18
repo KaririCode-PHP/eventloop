@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace KaririCode\EventLoop\Tests\Unit\Core\Signal;
 
 use KaririCode\EventLoop\Core\Signal\SignalWatcher;
-use KaririCode\EventLoop\Exception\UnsupportedSignalException;
+use KaririCode\EventLoop\Exception\SignalNotCatchableException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\RequiresFunction;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(SignalWatcher::class)]
-#[CoversClass(UnsupportedSignalException::class)]
 #[RequiresFunction('pcntl_signal')]
 #[RequiresFunction('posix_kill')]
 final class SignalWatcherTest extends TestCase
@@ -22,7 +22,8 @@ final class SignalWatcherTest extends TestCase
         pcntl_signal(\SIGUSR2, \SIG_DFL);
     }
 
-    public function testCallbacksRunOnTheLoopNotInsideTheHandler(): void
+    #[Test]
+    public function callbacksRunOnTheLoopNotInsideTheHandler(): void
     {
         $watcher = new SignalWatcher();
         $calls = [];
@@ -41,7 +42,8 @@ final class SignalWatcherTest extends TestCase
         self::assertSame([\SIGUSR1], $calls, 'each arrival runs the callbacks once');
     }
 
-    public function testEveryCallbackOfASignalRunsInOrderAndOthersDoNot(): void
+    #[Test]
+    public function everyCallbackOfASignalRunsInOrderAndOthersDoNot(): void
     {
         $watcher = new SignalWatcher();
         $calls = [];
@@ -62,7 +64,8 @@ final class SignalWatcherTest extends TestCase
         self::assertCount(3, $watcher);
     }
 
-    public function testACallbackRemovedByAnEarlierOneDoesNotRun(): void
+    #[Test]
+    public function aCallbackRemovedByAnEarlierOneDoesNotRun(): void
     {
         $watcher = new SignalWatcher();
         $calls = [];
@@ -80,7 +83,8 @@ final class SignalWatcherTest extends TestCase
         self::assertSame(['first'], $calls);
     }
 
-    public function testTheLastRemovalPutsBackThePreviousHandler(): void
+    #[Test]
+    public function theLastRemovalPutsBackThePreviousHandler(): void
     {
         $previous = static function (): void {};
         pcntl_signal(\SIGUSR1, $previous);
@@ -99,7 +103,8 @@ final class SignalWatcherTest extends TestCase
         self::assertFalse($watcher->hasListeners());
     }
 
-    public function testADefaultHandlerIsRestoredAsTheDefault(): void
+    #[Test]
+    public function aDefaultHandlerIsRestoredAsTheDefault(): void
     {
         pcntl_signal(\SIGUSR2, \SIG_IGN);
         $watcher = new SignalWatcher();
@@ -110,7 +115,8 @@ final class SignalWatcherTest extends TestCase
         self::assertSame(\SIG_IGN, pcntl_signal_get_handler(\SIGUSR2));
     }
 
-    public function testASignalThatArrivedForARemovedCallbackIsDropped(): void
+    #[Test]
+    public function aSignalThatArrivedForARemovedCallbackIsDropped(): void
     {
         $watcher = new SignalWatcher();
         $calls = 0;
@@ -129,7 +135,8 @@ final class SignalWatcherTest extends TestCase
         self::assertSame(0, $calls, 'the arrival belonged to a callback that is gone');
     }
 
-    public function testUncatchableSignalsAreRefusedBeforePhpEndsTheProcess(): void
+    #[Test]
+    public function uncatchableSignalsAreRefusedBeforePhpEndsTheProcess(): void
     {
         foreach ([\SIGKILL, \SIGSTOP, 0, 9999] as $signal) {
             $watcher = new SignalWatcher();
@@ -137,16 +144,17 @@ final class SignalWatcherTest extends TestCase
             try {
                 $watcher->add($signal, 'signal_1', static fn(): null => null);
                 self::fail('signal ' . $signal . ' is refused');
-            } catch (UnsupportedSignalException $e) {
+            } catch (SignalNotCatchableException $e) {
                 self::assertSame(2301, $e->getCode());
-                self::assertStringContainsString('Signal ' . $signal . ' cannot be caught', $e->getMessage());
+                self::assertSame($signal, $e->signal);
             }
 
             self::assertFalse($watcher->hasListeners(), 'nothing was registered');
         }
     }
 
-    public function testProcessingWithoutCallbacksDoesNothing(): void
+    #[Test]
+    public function processingWithoutCallbacksDoesNothing(): void
     {
         $watcher = new SignalWatcher();
         $watcher->processPending();
@@ -154,7 +162,8 @@ final class SignalWatcherTest extends TestCase
         self::assertCount(0, $watcher);
     }
 
-    public function testWithoutCallbacksItLeavesTheApplicationsSignalsUndispatched(): void
+    #[Test]
+    public function withoutCallbacksItLeavesTheApplicationsSignalsUndispatched(): void
     {
         $ran = [];
         pcntl_signal(\SIGUSR2, static function () use (&$ran): void {

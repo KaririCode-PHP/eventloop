@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\EventLoop\Core\Timer;
 
-use KaririCode\EventLoop\Exception\LoopMisuseException;
+use KaririCode\EventLoop\Exception\InvalidDelayException;
 
 /**
  * The timers of a loop in a min-heap by due time: tick() fires those that
@@ -147,7 +147,7 @@ final class TimerScheduler implements \Countable
     private function schedule(float $seconds, callable $callback, bool $periodic): string
     {
         if (!is_finite($seconds) || $seconds < 0.0) {
-            throw LoopMisuseException::invalidDelay();
+            throw InvalidDelayException::notFiniteOrNegative();
         }
 
         $id = 'tmr_' . ++$this->idCounter;
@@ -162,7 +162,7 @@ final class TimerScheduler implements \Countable
     private function nextLive(): ?TimerEntry
     {
         while (!$this->queue->isEmpty()) {
-            /** @var TimerEntry $top */
+            /** @var TimerEntry $top PHPStan types SplPriorityQueue::top() for every extract flag, not the one the queue keeps (E-077). */
             $top = $this->queue->top();
 
             if (($this->timers[$top->id] ?? null) === $top) {

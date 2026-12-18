@@ -6,6 +6,36 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [6.0.0] — 2026-12-18
+
+Conformance with KaririCode Specification 4.8.1: one final class per
+failure, one named constructor per rule, and no message that repeats an id
+or a value the caller gave (ADR-013). Codes and families keep their
+meaning.
+
+### Changed
+
+- **Breaking:** each `EventLoopCode` case has its own final class, whose
+  private constructor fixes the code: `LoopMisuseException` (2000–2004,
+  2100, 2450), `CancelledException` (2400–2401) and
+  `UnsupportedSignalException` (2300–2301) become the interfaces of their
+  blocks, so a `catch` of them keeps working, and 11 classes take their
+  codes, such as `RunWhileRunningException::notReentrant()` and
+  `OperationTimedOutException::after($seconds)`. The README maps each code
+  to its class and named constructor.
+- **Breaking:** the reason of a cancellation, the id of an unknown callback,
+  a signal and the tokens of a composite are typed data on the failure
+  (`$reason`, `$callbackId`, `$signal`, `$tokens`), no longer text of the
+  message (E-047).
+- The inline overrides of `src/` name the tool limitation they work around
+  (E-077).
+- Tests carry `#[Test]` and no `test` prefix (§19.8); `ExceptionShapeTest`
+  and `TestNamesTest` check §8.4 and §19.8.
+
+### Added
+
+- Devkit 1.9.0 in CI, pinned by its SHA-256.
+
 ## [5.0.0] — 2026-12-17
 
 The folders of `src/` follow the project structure of the KaririCode

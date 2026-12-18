@@ -77,7 +77,7 @@ final class SpecConformanceTest extends TestCase
         }
 
         self::assertSame([], $found);
-        self::assertCount(26, self::types(), 'src/ holds the 26 types of SPEC-001 §2');
+        self::assertCount(37, self::types(), 'src/ holds the 37 types of SPEC-001 §2');
     }
 
     #[Test]
@@ -202,7 +202,7 @@ final class SpecConformanceTest extends TestCase
         $exceptions = 0;
 
         foreach (self::types() as $type) {
-            if (!$type->isSubclassOf(\Throwable::class)) {
+            if (!$type->isSubclassOf(\Throwable::class) || $type->isInterface()) {
                 continue;
             }
 
@@ -213,14 +213,14 @@ final class SpecConformanceTest extends TestCase
             self::assertContains($parent, self::FAMILY_BASES, $type->getName() . ': extends a kariricode/exception base');
         }
 
-        self::assertSame(5, $exceptions);
+        self::assertSame(13, $exceptions, 'one final class per EventLoopCode case (ADR-013)');
     }
 
     #[Test]
     public function concreteExceptionsAreBuiltByNamedConstructorsThatUseEventLoopCode(): void
     {
         foreach (self::types() as $type) {
-            if (!$type->isSubclassOf(\Throwable::class)) {
+            if (!$type->isSubclassOf(\Throwable::class) || $type->isInterface()) {
                 continue;
             }
 
@@ -239,7 +239,8 @@ final class SpecConformanceTest extends TestCase
             }
 
             self::assertGreaterThan(0, $factories, $type->getName());
-            self::assertSame(0, preg_match('/new self\(\s*+(?!(?:(?:error)?[cC]ode:\s*+)?EventLoopCode::)/', $source), $type->getName() . ': every code is an EventLoopCode case');
+            self::assertTrue($type->getConstructor()?->isPrivate() ?? false, $type->getName() . ': a private constructor (§8.4)');
+            self::assertSame(1, preg_match_all('/parent::__construct\(errorCode: EventLoopCode::\w+, /', $source), $type->getName() . ': the constructor fixes one EventLoopCode case (ADR-013)');
             self::assertFalse(self::interpolates($source), $type->getName() . ': no interpolated values; identifiers go through quote() (E-047)');
         }
     }
@@ -305,7 +306,7 @@ final class SpecConformanceTest extends TestCase
     public function adrsFollowTheCanonicalSections(): void
     {
         $adrs = glob(self::ROOT . '/docs/adr/ADR-[0-9][0-9][0-9]-*.md') ?: [];
-        self::assertCount(12, $adrs);
+        self::assertCount(13, $adrs);
 
         foreach ($adrs as $adr) {
             preg_match_all('/^## (.+)$/m', (string) file_get_contents($adr), $sections);
@@ -377,7 +378,7 @@ final class SpecConformanceTest extends TestCase
         self::assertArrayNotHasKey('require-dev', $composer, 'the toolchain comes from devkit.php (ADR-009)');
         self::assertSame(['version' => '1.3', 'level' => 1], $composer['extra']['kariricode']['arfa'], '§29.3 G4');
         self::assertSame(['version' => '5.0', 'level' => 1], $composer['extra']['kariricode']['asvs'], '§29.3 G4');
-        self::assertSame('4.6.0', $composer['extra']['kariricode']['spec'], 'E-044');
+        self::assertSame('4.8.1', $composer['extra']['kariricode']['spec'], 'E-044');
         self::assertSame('EL 2000–2499', $composer['extra']['kariricode']['error-code-range']);
     }
 

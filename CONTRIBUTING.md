@@ -10,9 +10,9 @@ composer security    # audit of the runtime and the toolchain, secret scan
 composer sbom        # CycloneDX 1.5 SBOM
 ```
 
-[KaririCode Devkit](https://github.com/KaririCode-PHP/devkit) (`kcode`) installs the tools and runs this repository's configs (ADR-009). Install 1.8.0 and check it against its published SHA-256. Mutation testing needs pcov or Xdebug; the signal tests need ext-pcntl and ext-posix, and are skipped without them.
+[KaririCode Devkit](https://github.com/KaririCode-PHP/devkit) (`kcode`) installs the tools and runs this repository's configs (ADR-009). Install 1.9.0 and check it against its published SHA-256. Mutation testing needs pcov or Xdebug; the signal tests need ext-pcntl and ext-posix, and are skipped without them.
 
-## Code rules (KaririCode Spec V4.3.3)
+## Code rules (KaririCode Specification 4.8.1)
 
 - **Files.** `declare(strict_types=1)`, one type per file, PSR-4, PER Coding Style.
 - **Type docblocks.** Each states the domain role, its preconditions, thread-safety and side effects, a usage example, references and an `@see` link (§17). The conformance suite checks the markers, that every example parses, and that a type an ADR discusses cites it.
@@ -20,7 +20,7 @@ composer sbom        # CycloneDX 1.5 SBOM
 - **Time.** Timers read the monotonic clock (`hrtime()`, through `TimerScheduler::now()`); nothing reads the wall clock.
 - **Signals.** Code that installs a handler restores what was there; tests do the same, and close every stream they open.
 - **Complexity.** Cyclomatic ≤ 10, cognitive ≤ 15, nesting ≤ 3, parameters ≤ 4 (§13). `tools/complexity-baseline.json` lists accepted breaches with their reasons; it is empty and may only stay so.
-- **Exceptions.** A failure is a final class in a kariricode/contract family, built by a named constructor with an `EventLoopCode` case (ADR-008). Messages are fixed text; ids and reasons go through `quote()`. A new code takes the next free number in its module's range.
+- **Exceptions.** One final class per `EventLoopCode` case, in a kariricode/contract family, whose private constructor fixes the code; one named constructor per rule (ADR-008, ADR-013). Messages are fixed text; ids, reasons and other values the caller gave are typed data, never text of the message. A new code takes the next free number in its module's range.
 - **Tests.** Every bug fix ships with a test that fails without it. Properties run on Eris (`ERIS_SEED` reproduces a run).
 
 ## Decisions and releases

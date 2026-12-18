@@ -1,6 +1,6 @@
 # ADR-008 — Exceptions and the EL Code Block 2000–2499
 
-**Status:** Accepted
+**Status:** Accepted; the block, the families and the codes stay; the classes and their named constructors amended by ADR-013 (one final class per failure, 6.0.0)
 **Date:** 2026-11-27
 
 ## Context

@@ -8,6 +8,7 @@ use KaririCode\EventLoop\Core\Adapter\LoopBackend;
 use KaririCode\EventLoop\Core\Adapter\NativeAdapter;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\RequiresFunction;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(NativeAdapter::class)]
@@ -31,7 +32,8 @@ final class NativeAdapterTest extends TestCase
         }
     }
 
-    public function testTheNativeBackendSharesItsWatchersWithItsAdapter(): void
+    #[Test]
+    public function theNativeBackendSharesItsWatchersWithItsAdapter(): void
     {
         $backend = $this->backend;
         $fired = false;
@@ -46,7 +48,8 @@ final class NativeAdapterTest extends TestCase
         self::assertSame('native', $backend->adapter->name);
     }
 
-    public function testDeferredCallbacksRunBeforeTimersAndThoseTheyDeferWaitForTheNextTick(): void
+    #[Test]
+    public function deferredCallbacksRunBeforeTimersAndThoseTheyDeferWaitForTheNextTick(): void
     {
         $adapter = $this->backend->adapter;
         $order = [];
@@ -70,7 +73,8 @@ final class NativeAdapterTest extends TestCase
         self::assertSame(['deferred', 'timer', 'deferred by a deferred'], $order);
     }
 
-    public function testWithNothingWatchedATickReturnsAtOnce(): void
+    #[Test]
+    public function withNothingWatchedATickReturnsAtOnce(): void
     {
         $started = hrtime(true);
 
@@ -79,7 +83,8 @@ final class NativeAdapterTest extends TestCase
         self::assertLessThan(0.5, (hrtime(true) - $started) / 1e9);
     }
 
-    public function testATickWaitsForTheNextTimerButNotPastIt(): void
+    #[Test]
+    public function aTickWaitsForTheNextTimerButNotPastIt(): void
     {
         $fired = false;
         $this->backend->timers->addTimer(0.05, static function () use (&$fired): void {
@@ -96,7 +101,8 @@ final class NativeAdapterTest extends TestCase
         self::assertLessThan(1.0, $elapsed, 'the wait ends when the timer is due');
     }
 
-    public function testATickWaitsAtMostTheLimitForATimerFarAway(): void
+    #[Test]
+    public function aTickWaitsAtMostTheLimitForATimerFarAway(): void
     {
         $this->backend->timers->addTimer(60.0, static fn(): null => null);
         $started = hrtime(true);
@@ -108,7 +114,8 @@ final class NativeAdapterTest extends TestCase
         self::assertLessThan(1.0, $elapsed);
     }
 
-    public function testAReadyStreamRunsItsCallback(): void
+    #[Test]
+    public function aReadyStreamRunsItsCallback(): void
     {
         [$a, $b] = $this->pair();
         $read = null;
@@ -123,7 +130,8 @@ final class NativeAdapterTest extends TestCase
         self::assertSame('ping', $read);
     }
 
-    public function testWithStreamsButNoneReadyATickWaitsTheLimit(): void
+    #[Test]
+    public function withStreamsButNoneReadyATickWaitsTheLimit(): void
     {
         [$a] = $this->pair();
         $this->backend->streams->addRead($a, 'readable_1', static fn(): null => null);
@@ -136,7 +144,8 @@ final class NativeAdapterTest extends TestCase
         self::assertLessThan(1.7, $elapsed);
     }
 
-    public function testATickWithDeferredWorkQueuedDoesNotWait(): void
+    #[Test]
+    public function aTickWithDeferredWorkQueuedDoesNotWait(): void
     {
         [$a] = $this->pair(); // watched and never ready: an idle tick would wait the whole limit
         $this->backend->streams->addRead($a, 'readable_1', static fn(): null => null);
@@ -150,7 +159,8 @@ final class NativeAdapterTest extends TestCase
     }
 
     #[RequiresFunction('posix_kill')]
-    public function testASignalPendingBeforeTheTickRunsBeforeTheWait(): void
+    #[Test]
+    public function aSignalPendingBeforeTheTickRunsBeforeTheWait(): void
     {
         $started = hrtime(true);
         $seen = [];
@@ -171,7 +181,8 @@ final class NativeAdapterTest extends TestCase
     }
 
     #[RequiresFunction('pcntl_signal')]
-    public function testOnlySignalsWatchedMeansWaitingNotSpinning(): void
+    #[Test]
+    public function onlySignalsWatchedMeansWaitingNotSpinning(): void
     {
         $this->backend->signals->add(\SIGUSR2, 'signal_1', static fn(): null => null);
         $started = hrtime(true);
@@ -186,7 +197,8 @@ final class NativeAdapterTest extends TestCase
     }
 
     #[RequiresFunction('posix_kill')]
-    public function testASignalThatInterruptsTheWaitIsDispatchedInTheSameTick(): void
+    #[Test]
+    public function aSignalThatInterruptsTheWaitIsDispatchedInTheSameTick(): void
     {
         [$a] = $this->pair();
         $signals = [];

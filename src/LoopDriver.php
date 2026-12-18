@@ -14,7 +14,7 @@ use KaririCode\EventLoop\Core\Fiber\Suspension;
 use KaririCode\EventLoop\Core\Signal\SignalWatcher;
 use KaririCode\EventLoop\Core\Stream\StreamWatcher;
 use KaririCode\EventLoop\Core\Timer\TimerScheduler;
-use KaririCode\EventLoop\Exception\LoopMisuseException;
+use KaririCode\EventLoop\Exception\RunWhileRunningException;
 
 /**
  * The EventLoop: a callback registry over a timer scheduler, stream and
@@ -37,7 +37,8 @@ use KaririCode\EventLoop\Exception\LoopMisuseException;
  * (2050) for one.
  *
  * Thread-safety: one driver per process or worker, driven from one thread;
- * nothing makes it process-wide (Spec V4.3.3 §12, ADR-007).
+ * nothing makes it process-wide (KaririCode Specification 4.8.1 §12,
+ * ADR-007).
  *
  * Side effects: run() blocks, waiting on the adapter and running callbacks
  * until nothing referenced is left or stop() is called; signal watchers
@@ -129,7 +130,7 @@ final class LoopDriver implements EventLoop
     public function run(): void
     {
         if ($this->running) {
-            throw LoopMisuseException::runWhileRunning();
+            throw RunWhileRunningException::notReentrant();
         }
 
         $this->running = true;
@@ -416,22 +417,22 @@ final class LoopDriver implements EventLoop
         }
     }
 
-    /** @psalm-suppress PropertyNotSetInConstructor virtual: computed by its get hook, nothing is stored */
+    /** @psalm-suppress PropertyNotSetInConstructor Psalm takes a property with only a get hook for a stored one (E-077) */
     public int $activeSignalCount {
         get => $this->signals->count();
     }
 
-    /** @psalm-suppress PropertyNotSetInConstructor virtual: computed by its get hook, nothing is stored */
+    /** @psalm-suppress PropertyNotSetInConstructor Psalm takes a property with only a get hook for a stored one (E-077) */
     public int $activeStreamCount {
         get => $this->streams->count();
     }
 
-    /** @psalm-suppress PropertyNotSetInConstructor virtual: computed by its get hook, nothing is stored */
+    /** @psalm-suppress PropertyNotSetInConstructor Psalm takes a property with only a get hook for a stored one (E-077) */
     public int $activeTimerCount {
         get => $this->timers->count();
     }
 
-    /** @psalm-suppress PropertyNotSetInConstructor virtual: computed by its get hook, nothing is stored */
+    /** @psalm-suppress PropertyNotSetInConstructor Psalm takes a property with only a get hook for a stored one (E-077) */
     public string $adapterName {
         get => $this->adapter->name;
     }

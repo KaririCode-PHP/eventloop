@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\EventLoop\Core\Cancellation;
 
-use KaririCode\EventLoop\Exception\CancelledException;
+use KaririCode\EventLoop\Exception\OperationCancelledException;
 
 /**
  * The write side of a cancellation: whoever holds the source cancels, and
@@ -47,7 +47,7 @@ final readonly class CancellationSource
     /** Cancel the token, with the application's reason when given. */
     public function cancel(string $reason = ''): void
     {
-        $this->token->trigger(CancelledException::cancelled($reason));
+        $this->token->trigger(OperationCancelledException::onRequest($reason));
     }
 
     public function isCancelled(): bool

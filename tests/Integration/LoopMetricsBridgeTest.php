@@ -9,12 +9,14 @@ use KaririCode\EventLoop\Integration\LoopMetricsBridge;
 use KaririCode\EventLoop\LoopDriver;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\RequiresFunction;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(LoopMetricsBridge::class)]
 final class LoopMetricsBridgeTest extends TestCase
 {
-    public function testGaugesFollowRegistrationsFiringAndCancellation(): void
+    #[Test]
+    public function gaugesFollowRegistrationsFiringAndCancellation(): void
     {
         $metrics = new InMemoryMetricsCollector();
         $loop = new LoopMetricsBridge(new LoopDriver(), $metrics);
@@ -40,7 +42,8 @@ final class LoopMetricsBridgeTest extends TestCase
         fclose($pair[1]);
     }
 
-    public function testADelayLeavesItsGaugeWhenItRuns(): void
+    #[Test]
+    public function aDelayLeavesItsGaugeWhenItRuns(): void
     {
         $metrics = new InMemoryMetricsCollector();
         $loop = new LoopMetricsBridge(new LoopDriver(), $metrics);
@@ -52,7 +55,8 @@ final class LoopMetricsBridgeTest extends TestCase
         self::assertSame(0, $this->gauges($metrics)[0], 'published when it ran, with nothing else to publish it');
     }
 
-    public function testDisableUnreferenceAndReferenceReachTheInnerLoop(): void
+    #[Test]
+    public function disableUnreferenceAndReferenceReachTheInnerLoop(): void
     {
         $inner = new LoopDriver();
         $loop = new LoopMetricsBridge($inner, new InMemoryMetricsCollector());
@@ -84,7 +88,8 @@ final class LoopMetricsBridgeTest extends TestCase
     }
 
     #[RequiresFunction('pcntl_signal')]
-    public function testSignalCallbacksAreCounted(): void
+    #[Test]
+    public function signalCallbacksAreCounted(): void
     {
         $metrics = new InMemoryMetricsCollector();
         $loop = new LoopMetricsBridge(new LoopDriver(), $metrics);
@@ -96,7 +101,8 @@ final class LoopMetricsBridgeTest extends TestCase
         self::assertSame(0, $this->gauges($metrics)[2]);
     }
 
-    public function testDeferredCallbacksAndMicrotasksAreCountedButNotGauged(): void
+    #[Test]
+    public function deferredCallbacksAndMicrotasksAreCountedButNotGauged(): void
     {
         $metrics = new InMemoryMetricsCollector();
         $loop = new LoopMetricsBridge(new LoopDriver(), $metrics);
@@ -115,7 +121,8 @@ final class LoopMetricsBridgeTest extends TestCase
         self::assertSame([], $metrics->snapshot()->gauges, 'nothing gauged was registered');
     }
 
-    public function testEveryOtherCallIsForwarded(): void
+    #[Test]
+    public function everyOtherCallIsForwarded(): void
     {
         $inner = new LoopDriver();
         $loop = new LoopMetricsBridge($inner, new InMemoryMetricsCollector());
