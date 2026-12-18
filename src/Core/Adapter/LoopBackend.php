@@ -14,7 +14,7 @@ use KaririCode\EventLoop\Core\Timer\TimerScheduler;
  * through, handed to LoopDriver as one value: the loop registers callbacks
  * on these watchers and the adapter must drive the very same instances.
  * native() builds a matched set (the Parameter Object of LoopDriver's
- * constructor, Spec V4.3.3 §13).
+ * constructor, KaririCode Specification 4.8.1 §13).
  *
  * Preconditions: the adapter was built with these timers, streams and
  * signals; a set assembled by hand must keep that true, or callbacks are

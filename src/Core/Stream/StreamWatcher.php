@@ -168,7 +168,7 @@ final class StreamWatcher implements \Countable
      *
      * @var array<int, resource>
      *
-     * @psalm-suppress PropertyNotSetInConstructor virtual: computed by its get hook, nothing is stored
+     * @psalm-suppress PropertyNotSetInConstructor Psalm takes a property with only a get hook for a stored one (E-077)
      */
     public array $readStreams {
         get => self::openStreams($this->readers);
@@ -179,7 +179,7 @@ final class StreamWatcher implements \Countable
      *
      * @var array<int, resource>
      *
-     * @psalm-suppress PropertyNotSetInConstructor virtual: computed by its get hook, nothing is stored
+     * @psalm-suppress PropertyNotSetInConstructor Psalm takes a property with only a get hook for a stored one (E-077)
      */
     public array $writeStreams {
         get => self::openStreams($this->writers);

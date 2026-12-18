@@ -4,44 +4,41 @@ declare(strict_types=1);
 
 namespace KaririCode\EventLoop\Exception;
 
-use KaririCode\Exception\ConfigurationException;
+use KaririCode\Exception\ErrorCode;
+use Throwable;
 
 /**
- * onSignal() cannot watch the signal: ext-pcntl is not loaded, or the
- * signal cannot be caught (SIGKILL, SIGSTOP, a number outside the
- * platform's range). The watcher is refused instead of registered, so it
- * cannot keep the loop alive waiting for a signal that never arrives.
+ * A signal watcher the platform cannot give (2300-2301): ext-pcntl is not
+ * loaded, or the signal cannot be caught.
  *
- * ARFA 1.3: P5 (an environment problem reported at registration). Spec
- * V4.3.3: final, a kariricode/contract Configuration failure, built by
- * named constructors.
+ * Implemented by the final Configuration failures
+ * SignalNotCatchableException, SignalsUnavailableException. Since 6.0.0 it
+ * is an interface: each failure is its own final class (ADR-013), and a
+ * catch of this name keeps working.
  *
- * Preconditions: none.
+ * Preconditions: implemented only by the final exceptions of this
+ * namespace.
  *
- * Thread-safety: an exception belongs to the call that threw it.
+ * Thread-safety: an interface.
  *
  * Side effects: none.
  *
  * Example:
  *
- *     $loop->onSignal(SIGKILL, $handler);   // UnsupportedSignalException 2301
+ *     try {
+ *         $loop->onSignal(SIGTERM, $shutdown);
+ *     } catch (UnsupportedSignalException) {
+ *         $supervisor->useItsOwnSignals();
+ *     }
  *
- * References: KaririCode Spec V4.3.3 §8.4; PHP manual, pcntl_signal();
- * ADR-006 (Signals, EINTR and the Error Handler); ADR-008.
+ * References: KaririCode Specification 4.8.1 §8.4; ADR-006 (Signals, EINTR
+ * and the Error Handler); ADR-008, ADR-013.
  *
- * @see https://www.php.net/manual/en/function.pcntl-signal.php
+ * @see https://github.com/KaririCode-PHP/exception/blob/main/CODE-BLOCKS.md
  *
  * @api
  */
-final class UnsupportedSignalException extends ConfigurationException
+interface UnsupportedSignalException extends Throwable
 {
-    public static function signalsUnavailable(): self
-    {
-        return new self(EventLoopCode::SignalsUnavailable, 'Signal watchers need ext-pcntl, which is not loaded.');
-    }
-
-    public static function notCatchable(int $signal): self
-    {
-        return new self(EventLoopCode::SignalNotCatchable, sprintf('Signal %d cannot be caught on this platform.', $signal));
-    }
+    public ErrorCode $errorCode { get; }
 }

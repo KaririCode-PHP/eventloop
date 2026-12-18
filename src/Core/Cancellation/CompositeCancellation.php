@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\EventLoop\Core\Cancellation;
 
-use KaririCode\EventLoop\Exception\LoopMisuseException;
+use KaririCode\EventLoop\Exception\CompositeTooSmallException;
 
 /**
  * One token cancelled as soon as any of its source tokens is, with that
@@ -52,7 +52,7 @@ final class CompositeCancellation
     public function __construct(CancellationToken ...$tokens)
     {
         if (\count($tokens) < 2) {
-            throw LoopMisuseException::compositeTooSmall(\count($tokens));
+            throw CompositeTooSmallException::fewerThanTwo(\count($tokens));
         }
 
         $this->token = new CancellationToken();

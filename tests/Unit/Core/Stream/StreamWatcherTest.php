@@ -7,6 +7,7 @@ namespace KaririCode\EventLoop\Tests\Unit\Core\Stream;
 use KaririCode\EventLoop\Core\Stream\StreamWatcher;
 use KaririCode\EventLoop\Exception\InvalidStreamException;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(StreamWatcher::class)]
@@ -25,7 +26,8 @@ final class StreamWatcherTest extends TestCase
         }
     }
 
-    public function testSeveralCallbacksCanWatchOneStream(): void
+    #[Test]
+    public function severalCallbacksCanWatchOneStream(): void
     {
         [$a] = $this->pair();
         $watcher = new StreamWatcher();
@@ -46,7 +48,8 @@ final class StreamWatcherTest extends TestCase
         self::assertSame([], $watcher->closedKeys(), 'an open stream is not reported');
     }
 
-    public function testEveryWatchedStreamGoesToSelectAndEveryWatcherIsCounted(): void
+    #[Test]
+    public function everyWatchedStreamGoesToSelectAndEveryWatcherIsCounted(): void
     {
         [$a, $b] = $this->pair();
         $watcher = new StreamWatcher();
@@ -59,7 +62,8 @@ final class StreamWatcherTest extends TestCase
         self::assertCount(3, $watcher);
     }
 
-    public function testOnlyTheReadyDirectionRuns(): void
+    #[Test]
+    public function onlyTheReadyDirectionRuns(): void
     {
         [$a, $b] = $this->pair();
         $watcher = new StreamWatcher();
@@ -81,7 +85,8 @@ final class StreamWatcherTest extends TestCase
         self::assertSame([(int) $a => $a], $watcher->writeStreams);
     }
 
-    public function testACallbackRemovedByAnEarlierOneDoesNotRun(): void
+    #[Test]
+    public function aCallbackRemovedByAnEarlierOneDoesNotRun(): void
     {
         [$a] = $this->pair();
         $watcher = new StreamWatcher();
@@ -99,7 +104,8 @@ final class StreamWatcherTest extends TestCase
         self::assertSame(['first'], $calls);
     }
 
-    public function testAStreamClosedByAnEarlierCallbackIsSkippedThenReported(): void
+    #[Test]
+    public function aStreamClosedByAnEarlierCallbackIsSkippedThenReported(): void
     {
         [$a] = $this->pair();
         $watcher = new StreamWatcher();
@@ -121,7 +127,8 @@ final class StreamWatcherTest extends TestCase
         self::assertSame([], $watcher->writeStreams);
     }
 
-    public function testAWriterWhoseStreamAnEarlierWriterClosedIsSkipped(): void
+    #[Test]
+    public function aWriterWhoseStreamAnEarlierWriterClosedIsSkipped(): void
     {
         [$a] = $this->pair();
         $watcher = new StreamWatcher();
@@ -140,7 +147,8 @@ final class StreamWatcherTest extends TestCase
         self::assertSame(['first'], $calls);
     }
 
-    public function testRemovingStopsAWatcherAndUnknownKeysAreIgnored(): void
+    #[Test]
+    public function removingStopsAWatcherAndUnknownKeysAreIgnored(): void
     {
         [$a] = $this->pair();
         $watcher = new StreamWatcher();
@@ -157,7 +165,8 @@ final class StreamWatcherTest extends TestCase
         self::assertSame([], $watcher->closedKeys());
     }
 
-    public function testOnlyOpenStreamResourcesAreAccepted(): void
+    #[Test]
+    public function onlyOpenStreamResourcesAreAccepted(): void
     {
         [$a] = $this->pair();
         fclose($a);

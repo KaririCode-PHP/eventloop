@@ -8,13 +8,14 @@ use KaririCode\EventLoop\Core\Fiber\Suspension;
 use KaririCode\EventLoop\Exception\LoopMisuseException;
 use KaririCode\EventLoop\LoopDriver;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 #[CoversClass(Suspension::class)]
-#[CoversClass(LoopMisuseException::class)]
 final class SuspensionTest extends TestCase
 {
-    public function testInMainItRunsTheLoopUntilResumed(): void
+    #[Test]
+    public function inMainItRunsTheLoopUntilResumed(): void
     {
         $loop = new LoopDriver();
         $suspension = $loop->createSuspension();
@@ -28,7 +29,8 @@ final class SuspensionTest extends TestCase
         self::assertFalse($loop->isRunning());
     }
 
-    public function testInMainAThrowEndsTheWaitWithTheException(): void
+    #[Test]
+    public function inMainAThrowEndsTheWaitWithTheException(): void
     {
         $loop = new LoopDriver();
         $suspension = $loop->createSuspension();
@@ -43,7 +45,8 @@ final class SuspensionTest extends TestCase
         }
     }
 
-    public function testInAFiberItParksTheFiberAndTheLoopResumesIt(): void
+    #[Test]
+    public function inAFiberItParksTheFiberAndTheLoopResumesIt(): void
     {
         $loop = new LoopDriver();
         $result = null;
@@ -62,7 +65,8 @@ final class SuspensionTest extends TestCase
         self::assertTrue($fiber->isTerminated());
     }
 
-    public function testInAFiberAThrowArrivesAtTheSuspendPoint(): void
+    #[Test]
+    public function inAFiberAThrowArrivesAtTheSuspendPoint(): void
     {
         $loop = new LoopDriver();
         $caught = null;
@@ -83,7 +87,8 @@ final class SuspensionTest extends TestCase
         self::assertSame('rejected', $caught);
     }
 
-    public function testASuspensionSettledBeforeSuspendReturnsAtOnce(): void
+    #[Test]
+    public function aSuspensionSettledBeforeSuspendReturnsAtOnce(): void
     {
         $loop = new LoopDriver();
         $resumed = $loop->createSuspension();
@@ -99,7 +104,8 @@ final class SuspensionTest extends TestCase
         $thrown->suspend();
     }
 
-    public function testResumingTwiceIsMisuse(): void
+    #[Test]
+    public function resumingTwiceIsMisuse(): void
     {
         $suspension = (new LoopDriver())->createSuspension();
         $suspension->resume(1);
@@ -114,7 +120,8 @@ final class SuspensionTest extends TestCase
         }
     }
 
-    public function testASuspensionServesOneWait(): void
+    #[Test]
+    public function aSuspensionServesOneWait(): void
     {
         $suspension = (new LoopDriver())->createSuspension();
         $suspension->resume('once');
@@ -125,7 +132,8 @@ final class SuspensionTest extends TestCase
         $suspension->suspend();
     }
 
-    public function testSuspendingASuspendedOneFromAnotherFiberIsMisuse(): void
+    #[Test]
+    public function suspendingASuspendedOneFromAnotherFiberIsMisuse(): void
     {
         $loop = new LoopDriver();
         $suspension = $loop->createSuspension();
@@ -148,7 +156,8 @@ final class SuspensionTest extends TestCase
         self::assertTrue($first->isTerminated());
     }
 
-    public function testMainCannotSuspendFromInsideARunningLoop(): void
+    #[Test]
+    public function mainCannotSuspendFromInsideARunningLoop(): void
     {
         $loop = new LoopDriver();
         $caught = null;
@@ -165,7 +174,8 @@ final class SuspensionTest extends TestCase
         self::assertSame(2002, $caught);
     }
 
-    public function testTheLoopEndingBeforeResumeIsReported(): void
+    #[Test]
+    public function theLoopEndingBeforeResumeIsReported(): void
     {
         $loop = new LoopDriver();
         $suspension = $loop->createSuspension();
@@ -181,7 +191,8 @@ final class SuspensionTest extends TestCase
         self::assertFalse($suspension->isSuspended());
     }
 
-    public function testResumeWithoutAValueResumesWithNull(): void
+    #[Test]
+    public function resumeWithoutAValueResumesWithNull(): void
     {
         $loop = new LoopDriver();
         $suspension = $loop->createSuspension();

@@ -12,11 +12,13 @@ use KaririCode\Exception\NotFoundException;
  * was a one-shot callback that already ran. cancel() ignores such an id
  * instead.
  *
- * ARFA 1.3: P5. Spec V4.3.3: final, a kariricode/contract NotFound failure,
- * built by a named constructor.
+ * One final class per failure (KaririCode Specification 4.8.1 §8.4,
+ * ADR-013): a kariricode/contract NotFound failure, code 2050
+ * (EventLoopCode::UnknownCallback), whose private constructor fixes the
+ * code.
  *
- * Preconditions: the id is the loop's own (type and counter), never client
- * input.
+ * Preconditions: built only by its named constructor; the message names
+ * the rule, and the id is typed data, $callbackId (E-047).
  *
  * Thread-safety: an exception belongs to the call that threw it.
  *
@@ -28,8 +30,8 @@ use KaririCode\Exception\NotFoundException;
  *     $loop->run();
  *     $loop->enable($id);   // UnknownCallbackException 2050: the delay already ran
  *
- * References: KaririCode Spec V4.3.3 §8.4; ADR-002 (Unified Callback
- * Registry); ADR-008.
+ * References: KaririCode Specification 4.8.1 §8.4, E-047, E-073, E-074;
+ * ADR-002 (Unified Callback Registry); ADR-008, ADR-013.
  *
  * @see https://github.com/KaririCode-PHP/exception/blob/main/CODE-BLOCKS.md
  *
@@ -37,8 +39,19 @@ use KaririCode\Exception\NotFoundException;
  */
 final class UnknownCallbackException extends NotFoundException
 {
+    /** The id given, as the loop issued it. */
+    public private(set) string $callbackId = '';
+
+    private function __construct(string $message)
+    {
+        parent::__construct(errorCode: EventLoopCode::UnknownCallback, message: $message);
+    }
+
     public static function notRegistered(string $callbackId): self
     {
-        return new self(EventLoopCode::UnknownCallback, sprintf('No callback is registered under %s.', self::quote($callbackId)));
+        $failure = new self('No callback is registered under that id.');
+        $failure->callbackId = $callbackId;
+
+        return $failure;
     }
 }

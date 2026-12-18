@@ -6,6 +6,7 @@
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![ARFA](https://img.shields.io/badge/ARFA-1.3%20level%201-blue)](#conformance)
 [![ASVS](https://img.shields.io/badge/ASVS-5.0%20level%201-blue)](SECURITY.md)
+[![Spec](https://img.shields.io/badge/Spec-4.8.1-blue)](https://github.com/KaririCode-PHP/specification/releases/tag/v4.8.1)
 
 Event loop on stream_select: timers, stream readiness, signals, microtasks, fiber suspensions and cancellation.
 
@@ -209,36 +210,45 @@ is registered through it (ADR-012).
 
 ## Errors
 
-Every exception is final, implements one kariricode/contract family and
-carries a code from block 2000–2499 (prefix EL) of the ecosystem registry:
+Every failure is one final class, whose private constructor fixes its code
+from block 2000–2499 (prefix EL) of the ecosystem registry, on the
+kariricode/contract family of its base; each named constructor states one
+rule ([ADR-013](docs/adr/ADR-013-one-class-per-failure.md)).
+`LoopMisuseException`, `CancelledException` and `UnsupportedSignalException`
+are the interfaces of their blocks, so a `catch` of them takes every failure
+of the block: a timeout is caught as a cancellation.
 
-| Code | Exception (family) | When |
-|---|---|---|
-| 2000 | `LoopMisuseException` (Configuration) | a suspension is resumed twice |
-| 2001 | `LoopMisuseException` (Configuration) | a suspension is suspended again or reused |
-| 2002 | `LoopMisuseException` (Configuration) | `suspend()` in {main} from inside a loop callback |
-| 2003 | `LoopMisuseException` (Configuration) | the loop stopped before a {main} suspension was resumed |
-| 2004 | `LoopMisuseException` (Configuration) | `run()` while the loop runs |
-| 2050 | `UnknownCallbackException` (NotFound) | `enable()` or `reference()` with an unknown id |
-| 2100 | `LoopMisuseException` (Configuration) | a negative, infinite or NAN time |
-| 2200 | `InvalidStreamException` (Configuration) | not an open stream |
-| 2300 | `UnsupportedSignalException` (Configuration) | a signal watcher without ext-pcntl |
-| 2301 | `UnsupportedSignalException` (Configuration) | SIGKILL, SIGSTOP or an out-of-range signal |
-| 2400 | `CancelledException` (Runtime) | a cancellation source was cancelled |
-| 2401 | `CancelledException` (Runtime) | a timeout cancellation ran out |
-| 2450 | `LoopMisuseException` (Configuration) | a composite cancellation with fewer than two tokens |
+| Code | Exception (family) | Named constructor | When |
+|---|---|---|---|
+| 2000 | `SuspensionResumedTwiceException` (Configuration) | `resumed` | a suspension is resumed twice |
+| 2001 | `SuspensionReusedException` (Configuration) | `suspendedAgain` | a suspension is suspended again or reused |
+| 2002 | `MainSuspendedWhileRunningException` (Configuration) | `fromACallback` | `suspend()` in {main} from inside a loop callback |
+| 2003 | `LoopEndedWhileSuspendedException` (Configuration) | `beforeResume` | the loop stopped before a {main} suspension was resumed |
+| 2004 | `RunWhileRunningException` (Configuration) | `notReentrant` | `run()` while the loop runs |
+| 2050 | `UnknownCallbackException` (NotFound) | `notRegistered` | `enable()` or `reference()` with an unknown id; the id is `$callbackId` |
+| 2100 | `InvalidDelayException` (Configuration) | `notFiniteOrNegative` | a negative, infinite or NAN time |
+| 2200 | `InvalidStreamException` (Configuration) | `notAnOpenStream` | not an open stream |
+| 2300 | `SignalsUnavailableException` (Configuration) | `noPcntl` | a signal watcher without ext-pcntl |
+| 2301 | `SignalNotCatchableException` (Configuration) | `onThisPlatform` | SIGKILL, SIGSTOP or an out-of-range signal; the signal is `$signal` |
+| 2400 | `OperationCancelledException` (Runtime) | `onRequest` | a cancellation source was cancelled; the reason is `$reason` |
+| 2401 | `OperationTimedOutException` (Runtime) | `after` | a timeout cancellation ran out; the timeout is `$seconds` |
+| 2450 | `CompositeTooSmallException` (Configuration) | `fewerThanTwo` | a composite cancellation with fewer than two tokens; their count is `$tokens` |
 
-Messages start with `[EL_<code>]` and never repeat input unquoted. Without
-an error handler, a callback's exception leaves `run()`;
-`handleErrorsWith($handler)` sends it to `$handler` instead.
+Messages start with `[EL_<code>]` and name the rule, never an id or a value
+the caller gave (Specification E-047): what varies is typed data on the
+failure. The 5.x named constructors map one to one to the table above, and
+`CancelledException::cancelled($reason)` is
+`OperationCancelledException::onRequest($reason)`. Without an error
+handler, a callback's exception leaves `run()`; `handleErrorsWith($handler)`
+sends it to `$handler` instead.
 
 ## Conformance
 
-This revision declares KaririCode Specification 4.6.0, ARFA 1.3 level 1 and ASVS 5.0 level 1 (`composer.json`, `extra.kariricode`). Its quality record, measured on the CI run of the revision, is [QD-V460-COMPLIANCE](docs/quality/QD-V460-COMPLIANCE.md); the records of earlier versions stay in [docs/quality](docs/quality).
+This revision declares KaririCode Specification 4.8.1, ARFA 1.3 level 1 and ASVS 5.0 level 1 (`composer.json`, `extra.kariricode`). Its quality record, measured on the CI run of the revision, is [QD-V480-COMPLIANCE](docs/quality/QD-V480-COMPLIANCE.md); the records of earlier versions stay in [docs/quality](docs/quality).
 
 | Standard | Declared in `composer.json` |
 |---|---|
-| KaririCode Specification | 4.6.0 |
+| KaririCode Specification | 4.8.1 |
 | ARFA | 1.3, level 1 |
 | OWASP ASVS | 5.0, level 1 |
 | Error codes | EL 2000–2499 |
@@ -248,13 +258,13 @@ The ASVS 5.0 requirements, one by one, with the tests behind them:
 
 ## Compatibility
 
-The 23 public types tagged `@api` are covered: within 5.x, a release does not remove or rename a type, a public method, a public property, a constant or an enum case, and does not change a signature in a way that breaks a caller (KaririCode Specification 4.6 §32.3). The 3 types tagged `@internal` are implementation: other packages do not use them, and they may change in any release. Message texts, performance and cache or serialized formats are not part of the promise.
+The 34 public types tagged `@api` are covered: within 6.x, a release does not remove or rename a type, a public method, a public property, a constant or an enum case, and does not change a signature in a way that breaks a caller (KaririCode Specification 4.8 §32.3). The 3 types tagged `@internal` are implementation: other packages do not use them, and they may change in any release. Message texts, performance and cache or serialized formats are not part of the promise.
 
 ## Development
 
 ```bash
 composer install
-kcode init          # KaririCode Devkit 1.8.0: installs the pinned toolchain into .kcode/
+kcode init          # KaririCode Devkit 1.9.0: installs the pinned toolchain into .kcode/
 composer check      # style, PHPStan (max), Psalm (1), complexity, tests, mutation
 composer security   # composer audit (runtime and toolchain), secret scan
 ```
@@ -276,6 +286,8 @@ composer security   # composer audit (runtime and toolchain), secret scan
 | [ADR-010](docs/adr/ADR-010-native-adapter-only.md) | the native adapter only |
 | [ADR-011](docs/adr/ADR-011-one-name-per-operation.md) | one name per operation |
 | [ADR-012](docs/adr/ADR-012-metrics-through-async-primitives.md) | metrics through kariricode/async-primitives |
+| [ADR-013](docs/adr/ADR-013-one-class-per-failure.md) | one final class per failure, typed data instead of text |
+| [QD-V480-COMPLIANCE](docs/quality/QD-V480-COMPLIANCE.md) | the gates of Specification 4.8.1, measured |
 | [QD-V460-COMPLIANCE](docs/quality/QD-V460-COMPLIANCE.md) | the gates of Specification 4.6.0, measured |
 | [Quality report](docs/quality/QD-V433-COMPLIANCE.md) | Spec V4.3.3 gates and deviations |
 | [Security policy](SECURITY.md) | reporting, threat model |

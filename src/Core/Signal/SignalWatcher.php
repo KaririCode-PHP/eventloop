@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 namespace KaririCode\EventLoop\Core\Signal;
 
-use KaririCode\EventLoop\Exception\UnsupportedSignalException;
+use KaririCode\EventLoop\Exception\SignalNotCatchableException;
+use KaririCode\EventLoop\Exception\SignalsUnavailableException;
 
 /**
  * The signal callbacks of a loop, each under its callback id. The pcntl
@@ -125,19 +126,19 @@ final class SignalWatcher implements \Countable
     private function install(int $signal): void
     {
         if (!\function_exists('pcntl_signal')) {
-            throw UnsupportedSignalException::signalsUnavailable();
+            throw SignalsUnavailableException::noPcntl();
         }
 
         // PHP ends the process with a fatal error rather than report these two
         if ($signal === \SIGKILL || $signal === \SIGSTOP) {
-            throw UnsupportedSignalException::notCatchable($signal);
+            throw SignalNotCatchableException::onThisPlatform($signal);
         }
 
         try {
             $this->previous[$signal] = pcntl_signal_get_handler($signal);
             pcntl_signal($signal, $this->record(...));
         } catch (\ValueError) {
-            throw UnsupportedSignalException::notCatchable($signal);
+            throw SignalNotCatchableException::onThisPlatform($signal);
         }
     }
 
@@ -148,7 +149,7 @@ final class SignalWatcher implements \Countable
 
     private function uninstall(int $signal): void
     {
-        /** @psalm-suppress MixedArgumentTypeCoercion a handler pcntl returned is one pcntl_signal() accepted before */
+        /** @psalm-suppress MixedArgumentTypeCoercion Psalm wants pcntl_signal()'s own callable shapes, and a handler pcntl returned is only known as a callable (E-077); pcntl_signal() accepted it before. */
         pcntl_signal($signal, self::restorable($this->previous[$signal]));
         unset($this->previous[$signal]);
     }

@@ -11,10 +11,12 @@ use KaririCode\Exception\ConfigurationException;
  * stream resource: a closed stream, another kind of resource, or no
  * resource at all.
  *
- * ARFA 1.3: P5. Spec V4.3.3: final, a kariricode/contract Configuration
- * failure, built by a named constructor.
+ * One final class per failure (KaririCode Specification 4.8.1 §8.4,
+ * ADR-013): a kariricode/contract Configuration failure, code 2200
+ * (EventLoopCode::InvalidStream), whose private constructor fixes the
+ * code.
  *
- * Preconditions: none.
+ * Preconditions: built only by its named constructor.
  *
  * Thread-safety: an exception belongs to the call that threw it.
  *
@@ -25,8 +27,8 @@ use KaririCode\Exception\ConfigurationException;
  *     fclose($socket);
  *     $loop->onReadable($socket, $read);   // InvalidStreamException 2200
  *
- * References: KaririCode Spec V4.3.3 §8.4; PHP manual, stream_select();
- * ADR-008.
+ * References: KaririCode Specification 4.8.1 §8.4, E-073; PHP manual,
+ * stream_select(); ADR-008, ADR-013.
  *
  * @see https://www.php.net/manual/en/function.stream-select.php
  *
@@ -34,8 +36,13 @@ use KaririCode\Exception\ConfigurationException;
  */
 final class InvalidStreamException extends ConfigurationException
 {
+    private function __construct(string $message)
+    {
+        parent::__construct(errorCode: EventLoopCode::InvalidStream, message: $message);
+    }
+
     public static function notAnOpenStream(): self
     {
-        return new self(EventLoopCode::InvalidStream, 'The value is not an open stream resource.');
+        return new self('The value is not an open stream resource.');
     }
 }

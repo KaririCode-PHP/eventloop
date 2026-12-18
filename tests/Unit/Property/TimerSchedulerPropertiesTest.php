@@ -8,6 +8,7 @@ use Eris\Generators;
 use Eris\TestTrait;
 use KaririCode\EventLoop\Core\Timer\TimerScheduler;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -23,7 +24,8 @@ final class TimerSchedulerPropertiesTest extends TestCase
 {
     use TestTrait;
 
-    public function testTheEarliestDeadlineFiresFirst(): void
+    #[Test]
+    public function theEarliestDeadlineFiresFirst(): void
     {
         $this->forAll(Generators::seq(Generators::choose(0, 500)))
             ->then(function (array $delaysMs): void {
