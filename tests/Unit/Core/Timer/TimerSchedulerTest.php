@@ -116,6 +116,36 @@ final class TimerSchedulerTest extends TestCase
         self::assertNull($timers->nextFireDelay(TimerScheduler::now()), 'the cancelled entry is dropped from the top');
     }
 
+    /** @return iterable<string, array{float}> */
+    public static function farDelays(): iterable
+    {
+        yield 'more microseconds than an integer holds' => [1e13];
+        yield 'more seconds than any clock reaches' => [1e300];
+        yield 'the largest float' => [PHP_FLOAT_MAX];
+    }
+
+    #[DataProvider('farDelays')]
+    #[Test]
+    public function aTimerFarInTheFutureDoesNotHoldBackTheOthers(float $seconds): void
+    {
+        $timers = new TimerScheduler();
+        $order = [];
+        $timers->addTimer($seconds, static function () use (&$order): void {
+            $order[] = 'far';
+        });
+        $timers->addTimer(0.01, static function () use (&$order): void {
+            $order[] = 'near';
+        });
+
+        $delay = $timers->nextFireDelay(TimerScheduler::now());
+
+        self::assertNotNull($delay);
+        self::assertLessThanOrEqual(0.01, $delay, 'the loop waits for the near one');
+        self::assertSame(1, $timers->tick(TimerScheduler::now() + 1.0));
+        self::assertSame(['near'], $order);
+        self::assertCount(1, $timers);
+    }
+
     #[Test]
     public function aPeriodicTimerCanCancelItselfFromItsCallback(): void
     {

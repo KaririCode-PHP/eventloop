@@ -49,7 +49,7 @@ use KaririCode\EventLoop\Exception\InvalidDelayException;
  */
 final class TimerScheduler implements \Countable
 {
-    /** @var \SplPriorityQueue<array{int, int}, TimerEntry> */
+    /** @var \SplPriorityQueue<array{float, int}, TimerEntry> */
     private \SplPriorityQueue $queue;
 
     /** @var array<string, TimerEntry> The current entry of each live timer */
@@ -196,6 +196,6 @@ final class TimerScheduler implements \Countable
     private function enqueue(TimerEntry $entry): void
     {
         // A max-heap: the earliest time, then the earliest sequence, has the highest priority
-        $this->queue->insert($entry, [-(int) round($entry->nextFireTime * 1e6), -$entry->sequence]);
+        $this->queue->insert($entry, [-$entry->nextFireTime, -$entry->sequence]);
     }
 }

@@ -76,6 +76,8 @@ The public API is every type and member not marked `@internal`.
   `InvalidDelayException` 2100 and leave nothing registered.
 - Times are measured on the monotonic clock (`hrtime()`); a change of the
   wall clock MUST NOT move a timer.
+- A finite time has no upper limit, and a timer that is far away MUST NOT hold
+  back the others.
 - Timers fire in due order and, for the same due time, in the order they
   were scheduled. A periodic timer fires at most once per tick; with
   interval 0 it fires once per tick.

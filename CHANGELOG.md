@@ -6,6 +6,13 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- A delay, interval or timeout of about 9.2e12 seconds or more could stop every
+  other timer of the loop. A finite time, however large, no longer holds back
+  the others. A program that takes such a time from outside, for example from a
+  response header, needs only the update.
+
 ### Fixed
 
 - After the exception of a callback left `run()`, the loop can run again. The
