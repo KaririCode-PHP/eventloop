@@ -7,7 +7,8 @@ namespace KaririCode\EventLoop\Core\Timer;
 use KaririCode\EventLoop\Exception\InvalidDelayException;
 
 /**
- * The timers of a loop in a min-heap by due time: tick() fires those that
+ * Decides which delayed and repeated callbacks of a loop are due, and when
+ * the next one is. The timers are in a heap by due time: tick() fires those that
  * are due, in due order and, for the same due time, in the order they were
  * scheduled; a periodic timer is put back at most once per tick, so a 0 s
  * interval cannot hold the loop in one tick. Time is hrtime(), which does

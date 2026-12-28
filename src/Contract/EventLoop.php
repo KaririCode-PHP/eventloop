@@ -26,7 +26,8 @@ use KaririCode\EventLoop\Exception\UnsupportedSignalException;
  * closed, so cancel(), disable() and unreference() ignore an unknown id;
  * enable() and reference() throw UnknownCallbackException for one. run() is not reentrant: calling it from a callback throws; it
  * returns once no referenced, enabled callback is left or stop() is called.
- * Without an error handler, a callback's exception leaves run().
+ * Without an error handler, a callback's exception leaves run(), and work due
+ * in the same tick may be lost: do not call run() again after it.
  *
  * Thread-safety: one loop per process or worker, driven from one thread;
  * create it and pass it explicitly — there is no process-wide loop (Spec

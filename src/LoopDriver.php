@@ -17,8 +17,9 @@ use KaririCode\EventLoop\Core\Timer\TimerScheduler;
 use KaririCode\EventLoop\Exception\RunWhileRunningException;
 
 /**
- * The EventLoop: a callback registry over a timer scheduler, stream and
- * signal watchers and an adapter that waits for I/O. Every registration is
+ * Lets one process wait for many timers, streams and signals at once and
+ * runs each callback when its moment comes. It is a callback registry over a
+ * timer scheduler, stream and signal watchers and an adapter that waits for I/O. Every registration is
  * an entry in the registry; arming puts it on its watcher, disarming takes
  * it off, so disable() stops a callback from running at all and enable()
  * puts it back (a delay with its full delay again). run() ticks the adapter

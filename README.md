@@ -80,8 +80,9 @@ on it, use the event-loop worker of
   streams that `stream_select()` accepts, several for one stream if you wish. The
   callbacks of a closed stream are cancelled for you. [Streams](#streams)
 - **Signals.** Callbacks run on the loop, never in the middle of another
-  callback, and the handler that was there before comes back at the end. Needs
-  ext-pcntl. [Signals](#signals)
+  callback. The handler that was there before comes back when you cancel the last
+  callback for that signal. A signal that arrives several times between two ticks
+  runs its callbacks once. Needs ext-pcntl. [Signals](#signals)
 - **Deferred work.** `defer()` runs a callback on the next tick; `queue()` runs a
   microtask right after the current callback.
   [SPEC-001](docs/spec/SPEC-001-eventloop-contract.md)
@@ -96,8 +97,9 @@ on it, use the event-loop worker of
 - **Cancellation.** A source you cancel yourself, a timeout, or the first of
   several tokens. An operation can ask, throw or subscribe.
   [Cancellation](#cancellation)
-- **Errors.** An exception in a callback leaves `run()`, or goes to one handler
-  if you set it, and the loop goes on. [Errors](#errors)
+- **Errors.** Set one handler and an exception in a callback goes to it while the
+  loop goes on. Without a handler the exception leaves `run()`.
+  [Errors](#errors)
 - **Metrics.** A decorator reports how many timers, streams and signals are
   watched to a collector of `kariricode/async-primitives`. [Metrics](#metrics)
 - **Another backend.** The package has one adapter, on `stream_select()`. An
@@ -291,6 +293,7 @@ is registered through it (ADR-012).
 ## Limits
 
 - Callbacks run one at a time in one thread. One that blocks or never returns stops the loop: the package has no time limit for a callback.
+- Without an error handler, do not call `run()` again after an exception left it: callbacks deferred for the same tick and the repeated timer that threw are lost, and the loop may never return. Set `handleErrorsWith()` in a long-running process.
 - While it waits, the loop wakes about every 50 ms, and a signal that arrives just before a wait is seen within that time ([ADR-006](docs/adr/ADR-006-signals-eintr-error-handler.md)).
 - The native adapter is built on `stream_select()`, which cannot watch a descriptor numbered `FD_SETSIZE` or above (1024 on most builds) ([ADR-010](docs/adr/ADR-010-native-adapter-only.md)).
 - Signals need ext-pcntl; a daemon that only waits for signals sleeps between ticks ([ADR-006](docs/adr/ADR-006-signals-eintr-error-handler.md)).
