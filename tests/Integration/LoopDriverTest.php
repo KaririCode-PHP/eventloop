@@ -762,6 +762,28 @@ final class LoopDriverTest extends TestCase
     }
 
     #[Test]
+    public function aCallbackWaitsInAFiberOfItsOwn(): void
+    {
+        $loop = new LoopDriver();
+        $got = [];
+        $inMain = $loop->run(...);
+        $inAFiber = static fn(): mixed => (new \Fiber($loop->run(...)))->start();
+
+        foreach (['the loop runs in {main}' => $inMain, 'the loop runs in a fiber' => $inAFiber] as $where => $run) {
+            $loop->defer(static function () use ($loop, $where, &$got): void {
+                (new \Fiber(static function () use ($loop, $where, &$got): void {
+                    $suspension = $loop->createSuspension();
+                    $loop->delay(0.001, static fn() => $suspension->resume($where));
+                    $got[] = $suspension->suspend();
+                }))->start();
+            });
+            $run();
+        }
+
+        self::assertSame(['the loop runs in {main}', 'the loop runs in a fiber'], $got);
+    }
+
+    #[Test]
     public function aFiberThatRanTheLoopCanWaitOnItAfterwards(): void
     {
         $loop = new LoopDriver();
@@ -821,6 +843,21 @@ final class LoopDriverTest extends TestCase
 
         $loop->run(); // the repeat is still there: run() goes on
         self::assertSame(2, $runs);
+    }
+
+    #[Test]
+    public function stopDoesNothingWhenTheLoopIsNotRunning(): void
+    {
+        $loop = new LoopDriver();
+        $ran = [];
+        $loop->delay(0.001, static function () use (&$ran): void {
+            $ran[] = 'delay';
+        });
+
+        $loop->stop();
+        $loop->run();
+
+        self::assertSame(['delay'], $ran, 'a stop() from before does not end this run()');
     }
 
     #[Test]

@@ -67,6 +67,19 @@ final class SuspensionTest extends TestCase
     }
 
     #[Test]
+    public function aLoopThatDoesNotSayWhereItRunsLeavesAFiberUnchecked(): void
+    {
+        $nothing = static function (): void {};
+        $suspension = new Suspension(runLoop: $nothing, stopLoop: $nothing, loopIsRunning: static fn(): bool => true);
+        $fiber = new \Fiber(static fn(): mixed => $suspension->suspend());
+
+        $fiber->start();
+        $suspension->resume('approved');
+
+        self::assertSame('approved', $fiber->getReturn());
+    }
+
+    #[Test]
     public function inAFiberAThrowArrivesAtTheSuspendPoint(): void
     {
         $loop = new LoopDriver();
