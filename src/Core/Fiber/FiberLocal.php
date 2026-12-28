@@ -12,7 +12,9 @@ namespace KaririCode\EventLoop\Core\Fiber;
  *
  * Preconditions: the initializer, when given, runs on a fiber's first
  * current() and must not throw; a fiber's value lives as long as the fiber
- * (a WeakMap keeps it).
+ * (a WeakMap keeps it). The value of {main} lives as long as the instance: a
+ * worker that handles one request after the other outside a fiber calls
+ * clear() between them.
  *
  * Thread-safety: share one instance freely: isolation is per fiber, not per
  * instance.

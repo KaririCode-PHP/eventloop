@@ -76,6 +76,11 @@ follows [Semantic Versioning](https://semver.org/).
 
 - The README opens with what the library is for, its use cases and its feature
   families (Specification 4.11.0 §17.2, E-101).
+- README, SPEC-001 and SECURITY.md say that a `FiberLocal` value assigned outside
+  a fiber stays until `clear()`: a worker that handles its requests there must
+  call it between them.
+- The README says that a stream callback the loop cancelled stays in the gauge
+  `eventloop.stream.active` until you `cancel()` it through the metrics bridge.
 
 ## [6.0.1] — 2026-12-20
 

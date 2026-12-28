@@ -217,7 +217,7 @@ or throws at once.
 {main}. `current()` returns it, calling the initializer on first access in
 that fiber; `assign()` replaces it; `isInitialized()` tells whether it is
 set; `clear()` forgets it. Values are held in a `WeakMap` keyed by fiber and
-go when the fiber does.
+go when the fiber does; the value of {main} stays until `clear()`.
 
 ## 11. Cancellation
 

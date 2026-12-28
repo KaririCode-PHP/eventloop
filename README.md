@@ -327,6 +327,7 @@ because its stream was closed stays in `eventloop.stream.active` until you
 - One process serves at most about a thousand connections: the native adapter is built on `stream_select()`, which cannot watch a descriptor numbered `FD_SETSIZE` or above (1024 on most builds). The loop refuses the stream beyond it (2200), and you close that connection ([Streams](#streams), [ADR-010](docs/adr/ADR-010-native-adapter-only.md)).
 - Signals need ext-pcntl; a daemon that only waits for signals sleeps between ticks ([ADR-006](docs/adr/ADR-006-signals-eintr-error-handler.md)).
 - Cancellation is cooperative: callers must `dispose()` composites built on long-lived tokens ([ADR-004](docs/adr/ADR-004-cooperative-cancellation.md)).
+- The value that `FiberLocal` has outside fibers stays until `clear()`: a worker that handles one request after the other there must call it between them, or the next request reads the value of the last one.
 - ReactPHP code needs an adapter of its own; Revolt code keeps its method names but not its callback signatures ([ADR-011](docs/adr/ADR-011-one-name-per-operation.md)).
 
 ## Errors

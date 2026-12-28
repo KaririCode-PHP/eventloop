@@ -47,7 +47,7 @@ read from a stream is never interpreted by the loop; the callback reads it.
 | Listener leaks on long-lived cancellation tokens | `onCancel()` returns a subscription id, and `CompositeCancellation::dispose()` unsubscribes from its sources |
 | Errors hidden by suppression | no `@`: a handler scoped to that one call discards the warnings of `stream_select()`, and a wait that failed for another reason than a signal is thrown (2200) |
 | Log injection through exception messages | messages are fixed text; a callback id or cancellation reason is typed data on the exception, never text of its message (ADR-013) |
-| State shared across requests on persistent runtimes | no static state and no process-wide loop (ADR-007) |
+| State shared across requests on persistent runtimes | no static state and no process-wide loop (ADR-007); a `FiberLocal` value assigned outside a fiber stays until `clear()`, which a worker calls between requests |
 
 Out of scope, by design:
 
