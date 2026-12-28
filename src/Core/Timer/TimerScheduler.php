@@ -87,7 +87,9 @@ final class TimerScheduler implements \Countable
     }
 
     /**
-     * Fire every timer due at $now.
+     * Fire every timer due at $now. An exception of a callback leaves
+     * tick(): the timers it kept from firing stay due, and a periodic timer
+     * that threw fires again after its interval.
      *
      * @return int Number of timers fired
      */
@@ -96,26 +98,23 @@ final class TimerScheduler implements \Countable
         $fired = 0;
         $again = [];
 
-        while (($entry = $this->nextLive()) !== null && $entry->nextFireTime <= $now) {
-            $this->queue->extract();
+        try {
+            while (($entry = $this->nextLive()) !== null && $entry->nextFireTime <= $now) {
+                $this->queue->extract();
 
-            if ($entry->periodic) {
-                $next = $entry->reschedule($now, ++$this->sequence);
-                $this->timers[$entry->id] = $next;
-                $again[] = $next;
-            } else {
-                unset($this->timers[$entry->id]);
+                if ($entry->periodic) {
+                    $next = $entry->reschedule($now, ++$this->sequence);
+                    $this->timers[$entry->id] = $next;
+                    $again[] = $next;
+                } else {
+                    unset($this->timers[$entry->id]);
+                }
+
+                ($entry->callback)();
+                ++$fired;
             }
-
-            ($entry->callback)();
-            ++$fired;
-        }
-
-        foreach ($again as $next) {
-            // The callback may have cancelled its own timer
-            if (($this->timers[$next->id] ?? null) === $next) {
-                $this->enqueue($next);
-            }
+        } finally {
+            $this->requeue($again); // also when a callback threw
         }
 
         return $fired;
@@ -164,6 +163,17 @@ final class TimerScheduler implements \Countable
         $this->enqueue($entry);
 
         return $id;
+    }
+
+    /** @param list<TimerEntry> $entries the next firing of each periodic timer that fired */
+    private function requeue(array $entries): void
+    {
+        foreach ($entries as $entry) {
+            // The callback may have cancelled its own timer
+            if (($this->timers[$entry->id] ?? null) === $entry) {
+                $this->enqueue($entry);
+            }
+        }
     }
 
     /** The earliest entry still live, after dropping cancelled and replaced ones from the top. */

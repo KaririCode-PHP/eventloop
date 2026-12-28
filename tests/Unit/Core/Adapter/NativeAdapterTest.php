@@ -74,6 +74,40 @@ final class NativeAdapterTest extends TestCase
     }
 
     #[Test]
+    public function afterAnExceptionTheRestOfTheDeferredCallbacksRunNext(): void
+    {
+        $adapter = $this->backend->adapter;
+        $order = [];
+        $adapter->enqueueTick(static function () use (&$order, $adapter): never {
+            $order[] = 'fails';
+            $adapter->enqueueTick(static function () use (&$order): void {
+                $order[] = 'deferred by the one that failed';
+            });
+
+            throw new \RuntimeException('mail server down');
+        });
+        $adapter->enqueueTick(static function () use (&$order): void {
+            $order[] = 'second';
+        });
+        $adapter->enqueueTick(static function () use (&$order): void {
+            $order[] = 'third';
+        });
+
+        try {
+            $adapter->tick(0.0);
+            self::fail('the exception leaves the tick');
+        } catch (\RuntimeException $e) {
+            self::assertSame('mail server down', $e->getMessage());
+        }
+
+        self::assertSame(['fails'], $order);
+        $adapter->tick(0.0);
+        self::assertSame(['fails', 'second', 'third', 'deferred by the one that failed'], $order, 'in the order they were queued');
+        $adapter->tick(0.0);
+        self::assertCount(4, $order, 'and each once');
+    }
+
+    #[Test]
     public function withNothingWatchedATickReturnsAtOnce(): void
     {
         $started = hrtime(true);

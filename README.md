@@ -98,7 +98,8 @@ on it, use the event-loop worker of
   several tokens. An operation can ask, throw or subscribe.
   [Cancellation](#cancellation)
 - **Errors.** Set one handler and an exception in a callback goes to it while the
-  loop goes on. Without a handler the exception leaves `run()`.
+  loop goes on. Without a handler the exception leaves `run()`, and you may call
+  `run()` again to go on with the rest.
   [Errors](#errors)
 - **Metrics.** A decorator reports how many timers, streams and signals are
   watched to a collector of `kariricode/async-primitives`. [Metrics](#metrics)
@@ -293,7 +294,6 @@ is registered through it (ADR-012).
 ## Limits
 
 - Callbacks run one at a time in one thread. One that blocks or never returns stops the loop: the package has no time limit for a callback.
-- Without an error handler, do not call `run()` again after an exception left it: callbacks deferred for the same tick and the repeated timer that threw are lost, and the loop may never return. Set `handleErrorsWith()` in a long-running process.
 - While it waits, the loop wakes about every 50 ms, and a signal that arrives just before a wait is seen within that time ([ADR-006](docs/adr/ADR-006-signals-eintr-error-handler.md)).
 - The native adapter is built on `stream_select()`, which cannot watch a descriptor numbered `FD_SETSIZE` or above (1024 on most builds) ([ADR-010](docs/adr/ADR-010-native-adapter-only.md)).
 - Signals need ext-pcntl; a daemon that only waits for signals sleeps between ticks ([ADR-006](docs/adr/ADR-006-signals-eintr-error-handler.md)).
@@ -331,8 +331,10 @@ the caller gave (Specification E-047): what varies is typed data on the
 failure. The 5.x named constructors map one to one to the table above, and
 `CancelledException::cancelled($reason)` is
 `OperationCancelledException::onRequest($reason)`. Without an error
-handler, a callback's exception leaves `run()`; `handleErrorsWith($handler)`
-sends it to `$handler` instead.
+handler, a callback's exception leaves `run()`: the other callbacks stay
+registered, a repeat that threw runs again after its interval, and the next
+`run()` goes on with them. `handleErrorsWith($handler)` sends the exception to
+`$handler` instead and the loop does not stop; use it in a long-running process.
 
 ## Conformance
 

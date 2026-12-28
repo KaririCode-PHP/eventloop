@@ -164,6 +164,12 @@ The native adapter's `tick($maxWait)` runs, in this order:
 `stream_select()` runs under a scoped error handler instead of `@`; an
 interrupted select ends the wait and is not retried (ADR-006).
 
+An exception of a callback leaves the tick (§14) and MUST NOT lose another
+callback: the deferred callbacks it kept from running stay queued ahead of
+newer ones, the timers stay due, the signal callbacks receive their signal in
+the next tick, and a ready stream is reported again. A periodic timer that
+threw fires again after its interval.
+
 ## 10. Fibers
 
 ### 10.1 Suspension
@@ -174,6 +180,9 @@ interrupted select ends the wait and is not retried (ADR-006).
 |---|---|---|
 | a fiber | parks the fiber | continues the fiber at once, inside the caller |
 | {main} | runs the loop until resumed | stops the loop; `suspend()` returns or throws |
+
+When an exception of a callback ends the run inside `suspend()`, it leaves
+`suspend()`, and a later `resume()` or `throw()` does not stop the loop.
 
 ### 10.2 States
 
@@ -219,8 +228,8 @@ go when the fiber does.
 ## 12. Adapter SPI
 
 A `LoopAdapter` has a `$name`, a `tick(float $maxWait): void` that runs one
-tick as in §9, and `enqueueTick(callable)`, which queues a callback for the
-next tick. `LoopBackend` pairs an adapter with the `TimerScheduler`,
+tick as in §9, exceptions included, and `enqueueTick(callable)`, which queues
+a callback for the next tick. `LoopBackend` pairs an adapter with the `TimerScheduler`,
 `StreamWatcher` and `SignalWatcher` it drives; `new LoopDriver($backend)`
 registers callbacks on those same watchers. `LoopBackend::native()` builds
 the native adapter. Other adapters belong in their own packages (ADR-010).
@@ -251,7 +260,9 @@ the caller gave; what varies is typed data on the failure (ADR-013,
 their blocks. Without
 an error handler (`handleErrorsWith()`), an exception thrown by a callback
 leaves `run()`; with one, the handler receives it and the loop goes on, and
-an exception the handler throws leaves `run()`.
+an exception the handler throws leaves `run()`. After an exception left it,
+`run()` MAY be called again: it goes on with the callbacks still registered and
+returns when none is left (§3).
 
 ## 15. Process model
 

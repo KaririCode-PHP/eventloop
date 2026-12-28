@@ -484,6 +484,101 @@ final class LoopDriverTest extends TestCase
     }
 
     #[Test]
+    public function afterAnExceptionRunGoesOnWithTheDeferredCallbacksAndReturns(): void
+    {
+        $loop = new LoopDriver();
+        $ran = [];
+        $loop->defer(static fn(): never => throw new \RuntimeException('mail server down'));
+        $loop->defer(static function () use (&$ran): void {
+            $ran[] = 'second';
+        });
+        $loop->defer(static function () use (&$ran): void {
+            $ran[] = 'third';
+        });
+        self::runUntilItFails($loop);
+        self::assertSame([], $ran);
+
+        self::assertTrue(self::runReturnsByItself($loop), 'nothing is left to wait for');
+        self::assertSame(['second', 'third'], $ran);
+    }
+
+    #[Test]
+    public function aRepeatThatThrowsKeepsRepeating(): void
+    {
+        $loop = new LoopDriver();
+        $runs = 0;
+        $repeat = '';
+        $repeat = $loop->repeat(0.001, static function () use ($loop, &$runs, &$repeat): void {
+            if (++$runs === 3) {
+                $loop->cancel($repeat);
+
+                return;
+            }
+
+            throw new \RuntimeException('mail server down');
+        });
+        self::runUntilItFails($loop);
+        self::runUntilItFails($loop);
+
+        self::assertTrue(self::runReturnsByItself($loop));
+        self::assertSame(3, $runs);
+        self::assertSame(0, $loop->activeTimerCount);
+    }
+
+    #[Test]
+    public function afterAnExceptionTheOtherReadyStreamsAreStillRead(): void
+    {
+        $loop = new LoopDriver();
+        [$a, $b] = $this->pair();
+        [$c, $d] = $this->pair();
+        $read = [];
+        $loop->onReadable($a, static function (mixed $stream): never {
+            self::assertIsResource($stream);
+            fclose($stream);
+
+            throw new \RuntimeException('bad request');
+        });
+        $loop->onReadable($c, static function (mixed $stream) use (&$read): void {
+            self::assertIsResource($stream);
+            $read[] = fread($stream, 16);
+            fclose($stream);
+        });
+        fwrite($b, 'one');
+        fwrite($d, 'two');
+        self::runUntilItFails($loop);
+        self::assertSame([], $read);
+
+        self::assertTrue(self::runReturnsByItself($loop));
+        self::assertSame(['two'], $read);
+        self::assertSame(0, $loop->activeStreamCount);
+    }
+
+    #[RequiresFunction('posix_kill')]
+    #[Test]
+    public function afterAnExceptionTheOtherSignalCallbacksStillRun(): void
+    {
+        $loop = new LoopDriver();
+        $received = [];
+        [$failing, $second] = ['', ''];
+        $failing = $loop->onSignal(\SIGUSR1, static function () use ($loop, &$failing): never {
+            $loop->cancel($failing);
+
+            throw new \RuntimeException('mail server down');
+        });
+        $second = $loop->onSignal(\SIGUSR1, static function (int $signal) use ($loop, &$second, &$received): void {
+            $received[] = $signal;
+            $loop->cancel($second);
+        });
+        $loop->defer(static fn() => posix_kill(posix_getpid(), \SIGUSR1));
+        self::runUntilItFails($loop);
+        self::assertSame([], $received);
+
+        self::assertTrue(self::runReturnsByItself($loop), 'the callback that waited for the signal received it');
+        self::assertSame([\SIGUSR1], $received);
+        self::assertSame(\SIG_DFL, pcntl_signal_get_handler(\SIGUSR1), 'the previous handler is back');
+    }
+
+    #[Test]
     public function microtasksQueuedByAFailingCallbackStillRun(): void
     {
         $loop = new LoopDriver();
@@ -617,6 +712,34 @@ final class LoopDriverTest extends TestCase
         $loop->cancel($timer);
         $loop->cancel($stream);
         self::assertSame([0, 0], [$loop->activeTimerCount, $loop->activeStreamCount]);
+    }
+
+    private static function runUntilItFails(LoopDriver $loop): void
+    {
+        try {
+            self::runReturnsByItself($loop);
+            self::fail('without a handler the exception leaves run()');
+        } catch (\RuntimeException) {
+        }
+    }
+
+    /** Whether run() ended because nothing was left, not because the guard stopped a loop that never would. */
+    private static function runReturnsByItself(LoopDriver $loop): bool
+    {
+        $stopped = false;
+        $guard = $loop->delay(1.0, static function () use ($loop, &$stopped): void {
+            $stopped = true;
+            $loop->stop();
+        });
+        $loop->unreference($guard);
+
+        try {
+            $loop->run();
+        } finally {
+            $loop->cancel($guard);
+        }
+
+        return !$stopped;
     }
 
     /** @return array{resource, resource} */

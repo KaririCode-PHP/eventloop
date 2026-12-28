@@ -32,7 +32,8 @@ use KaririCode\EventLoop\Exception\RunWhileRunningException;
  * reentrant (LoopMisuseException 2004 from a callback); it returns once no
  * referenced, enabled callback is left or stop() is called. Without an
  * error handler a callback's exception leaves run(); microtasks queued
- * before it still run. A watched stream that is closed has its callbacks
+ * before it still run, and the next run() goes on with the callbacks that
+ * were due. A watched stream that is closed has its callbacks
  * cancelled at the next tick. cancel(), disable() and unreference() ignore
  * an unknown id; enable() and reference() throw UnknownCallbackException
  * (2050) for one.

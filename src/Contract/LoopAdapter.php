@@ -16,7 +16,9 @@ namespace KaririCode\EventLoop\Contract;
  * with and never decides when the loop ends — LoopDriver does, from its
  * callback registry. tick() returns within $maxWait seconds, earlier when a
  * stream is ready, a timer is due, a signal arrives or deferred work is
- * queued.
+ * queued. An exception of a callback leaves tick(), and the deferred
+ * callbacks it kept from running stay queued for the next tick: LoopDriver
+ * counts them as work, so losing one keeps run() from returning.
  *
  * Thread-safety: one adapter per loop, driven from the loop's thread.
  *

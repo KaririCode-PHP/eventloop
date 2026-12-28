@@ -18,6 +18,8 @@ use KaririCode\EventLoop\Core\Timer\TimerScheduler;
  * Preconditions: the scheduler and watchers are the ones LoopDriver
  * registers on (LoopBackend). The wait is 0 while deferred work is queued,
  * and nothing is waited for when no timer, stream or signal is watched.
+ * An exception of a callback leaves tick(); what it kept from running stays
+ * queued, due or watched, and runs in the next tick.
  *
  * Thread-safety: one adapter per loop, driven from the loop's thread.
  *
@@ -94,8 +96,14 @@ final class NativeAdapter implements LoopAdapter
         $batch = $this->deferred;
         $this->deferred = [];
 
-        foreach ($batch as $callback) {
-            $callback();
+        try {
+            foreach ($batch as $position => $callback) {
+                unset($batch[$position]);
+                $callback();
+            }
+        } finally {
+            // Empty unless a callback threw: the rest runs first in the next tick
+            $this->deferred = [...$batch, ...$this->deferred];
         }
     }
 

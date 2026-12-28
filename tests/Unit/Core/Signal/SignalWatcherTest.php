@@ -136,6 +136,104 @@ final class SignalWatcherTest extends TestCase
     }
 
     #[Test]
+    public function afterAnExceptionTheOtherCallbacksStillReceiveTheirSignals(): void
+    {
+        $watcher = new SignalWatcher();
+        $calls = [];
+        $watcher->add(\SIGUSR1, 'signal_1', static function () use (&$calls): never {
+            $calls[] = 'usr1 fails';
+
+            throw new \RuntimeException('mail server down');
+        });
+        $watcher->add(\SIGUSR1, 'signal_2', static function (int $signal) use (&$calls): void {
+            $calls[] = 'usr1 second: ' . $signal;
+        });
+        $watcher->add(\SIGUSR2, 'signal_3', static function (int $signal) use (&$calls): void {
+            $calls[] = 'usr2: ' . $signal;
+        });
+        posix_kill(posix_getpid(), \SIGUSR1);
+        posix_kill(posix_getpid(), \SIGUSR2);
+
+        self::processUntilItFails($watcher);
+        self::assertSame(['usr1 fails'], $calls);
+
+        $watcher->processPending();
+        $watcher->processPending();
+
+        self::assertSame(['usr1 fails', 'usr1 second: ' . \SIGUSR1, 'usr2: ' . \SIGUSR2], $calls, 'each runs once, and the one that failed is not run again');
+    }
+
+    #[Test]
+    public function aCallbackRemovedAfterAnExceptionLosesTheSignalItWaitedFor(): void
+    {
+        $watcher = new SignalWatcher();
+        $calls = [];
+        $watcher->add(\SIGUSR1, 'signal_1', static fn(): never => throw new \RuntimeException('mail server down'));
+        $watcher->add(\SIGUSR1, 'signal_2', static function () use (&$calls): void {
+            $calls[] = 'second';
+        });
+        posix_kill(posix_getpid(), \SIGUSR1);
+        self::processUntilItFails($watcher);
+
+        $watcher->remove('signal_2');
+        $watcher->add(\SIGUSR1, 'signal_2', static function () use (&$calls): void {
+            $calls[] = 'added later';
+        });
+        $watcher->processPending();
+
+        self::assertSame([], $calls, 'the arrival belonged to a callback that is gone');
+    }
+
+    #[Test]
+    public function aSignalWhoseLastCallbackTheFailingOneRemovedIsDropped(): void
+    {
+        $watcher = new SignalWatcher();
+        $calls = [];
+        $watcher->add(\SIGUSR1, 'signal_1', static function () use ($watcher): never {
+            $watcher->remove('signal_2');
+            $watcher->remove('signal_3');
+
+            throw new \RuntimeException('mail server down');
+        });
+        $late = static function () use (&$calls): void {
+            $calls[] = 'late';
+        };
+        $watcher->add(\SIGUSR1, 'signal_2', $late);
+        $watcher->add(\SIGUSR2, 'signal_3', $late);
+        posix_kill(posix_getpid(), \SIGUSR1);
+        posix_kill(posix_getpid(), \SIGUSR2);
+        self::processUntilItFails($watcher);
+
+        $watcher->add(\SIGUSR1, 'signal_2', $late);
+        $watcher->add(\SIGUSR2, 'signal_3', $late);
+        $watcher->processPending();
+
+        self::assertSame([], $calls, 'both arrivals belonged to callbacks that are gone');
+    }
+
+    #[Test]
+    public function aCallbackReplacedByAnEarlierOneOfTheSameTickReceivesTheSignal(): void
+    {
+        $watcher = new SignalWatcher();
+        $calls = [];
+        $watcher->add(\SIGUSR1, 'signal_1', static function () use (&$calls, $watcher): void {
+            $watcher->remove('signal_2');
+            $watcher->add(\SIGUSR2, 'signal_3', static function () use (&$calls): void {
+                $calls[] = 'replacement';
+            });
+        });
+        $watcher->add(\SIGUSR2, 'signal_2', static function () use (&$calls): void {
+            $calls[] = 'replaced';
+        });
+        posix_kill(posix_getpid(), \SIGUSR1);
+        posix_kill(posix_getpid(), \SIGUSR2);
+
+        $watcher->processPending();
+
+        self::assertSame(['replacement'], $calls);
+    }
+
+    #[Test]
     public function uncatchableSignalsAreRefusedBeforePhpEndsTheProcess(): void
     {
         foreach ([\SIGKILL, \SIGSTOP, 0, 9999] as $signal) {
@@ -176,5 +274,14 @@ final class SignalWatcherTest extends TestCase
 
         pcntl_signal_dispatch();
         self::assertCount(1, $ran);
+    }
+
+    private static function processUntilItFails(SignalWatcher $watcher): void
+    {
+        try {
+            $watcher->processPending();
+            self::fail('the exception leaves the dispatch');
+        } catch (\RuntimeException) {
+        }
     }
 }

@@ -192,6 +192,32 @@ final class SuspensionTest extends TestCase
     }
 
     #[Test]
+    public function aWaitAnExceptionEndedNoLongerStopsTheLoop(): void
+    {
+        $loop = new LoopDriver();
+        $suspension = $loop->createSuspension();
+        $loop->defer(static fn(): never => throw new \RuntimeException('mail server down'));
+
+        try {
+            $suspension->suspend();
+            self::fail('the exception of the callback leaves suspend()');
+        } catch (\RuntimeException) {
+        }
+
+        $ran = [];
+        $loop->defer(static function () use ($suspension, &$ran): void {
+            $ran[] = 'late resume';
+            $suspension->resume('nobody waits');
+        });
+        $loop->delay(0.01, static function () use (&$ran): void {
+            $ran[] = 'other work';
+        });
+        $loop->run();
+
+        self::assertSame(['late resume', 'other work'], $ran, 'run() goes on until nothing is left');
+    }
+
+    #[Test]
     public function resumeWithoutAValueResumesWithNull(): void
     {
         $loop = new LoopDriver();

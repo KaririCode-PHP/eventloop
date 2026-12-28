@@ -20,8 +20,8 @@ use KaririCode\EventLoop\Exception\SuspensionReusedException;
  * it again, throws LoopMisuseException (2000, 2001). In {main}, suspend()
  * runs the loop, so it must not be called from a loop callback (2002), and
  * the loop must not run out of work before the suspension is settled
- * (2003); inside a fiber, the fiber is parked and the caller's loop goes
- * on.
+ * (2003); an exception of a callback leaves suspend() as it leaves run().
+ * Inside a fiber, the fiber is parked and the caller's loop goes on.
  *
  * Thread-safety: bound to the fiber that suspends and to its loop.
  *
@@ -111,7 +111,12 @@ final class Suspension
             \Fiber::suspend();
         } else {
             $this->wake = $this->stopLoop;
-            ($this->runLoop)();
+
+            try {
+                ($this->runLoop)();
+            } finally {
+                $this->wake = null; // {main} waits no longer: a late resume() must not stop another run()
+            }
         }
 
         // Still suspended: the loop stopped without resume() or throw()

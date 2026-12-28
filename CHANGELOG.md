@@ -6,6 +6,16 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- After the exception of a callback left `run()`, the loop can run again. The
+  other callbacks deferred for the same tick were lost, and the next `run()`
+  used a whole core and never returned; a `repeat()` that threw never ran
+  again; and other callbacks missed a signal that had arrived. Nothing is lost
+  now.
+- A suspension of {main} whose wait an exception ended no longer stops a later
+  `run()` when it is resumed.
+
 ### Changed
 
 - Adopt the admitted KaririCode DevKit 1.14.0 and its first-party cognitive
