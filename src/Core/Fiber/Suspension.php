@@ -31,9 +31,15 @@ use KaririCode\EventLoop\Exception\SuspensionReusedException;
  *
  * Example:
  *
- *     $suspension = $loop->createSuspension();
- *     $loop->delay(1.0, static fn () => $suspension->resume('done'));
- *     $result = $suspension->suspend(); // runs the loop until resume(): 'done'
+ * ```php
+ * use KaririCode\EventLoop\LoopDriver;
+ *
+ * $loop = new LoopDriver();
+ * $suspension = $loop->createSuspension();
+ * $loop->delay(0.01, static fn () => $suspension->resume('payment approved'));
+ *
+ * assert($suspension->suspend() === 'payment approved');   // runs the loop until resume()
+ * ```
  *
  * References: ADR-003 (Fiber-Based Suspension API); ADR-004 (Cooperative
  * Cancellation System); PHP manual, Fibers.

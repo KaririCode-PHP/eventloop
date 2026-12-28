@@ -17,8 +17,16 @@ namespace KaririCode\EventLoop\Core\Callback;
  *
  * Example:
  *
- *     $id = $loop->onSignal(SIGTERM, $drain);   // "signal_3"
- *     str_starts_with($id, CallbackType::Signal->value . '_');   // true
+ * ```php
+ * use KaririCode\EventLoop\Core\Callback\CallbackType;
+ * use KaririCode\EventLoop\LoopDriver;
+ *
+ * $loop = new LoopDriver();
+ * $id = $loop->delay(30.0, static fn () => null);
+ *
+ * assert(str_starts_with($id, CallbackType::Delay->value . '_'));
+ * $loop->cancel($id);
+ * ```
  *
  * References: ADR-001 (Composition-Based Loop Architecture); ADR-002
  * (Unified Callback Registry).

@@ -25,8 +25,23 @@ use KaririCode\Exception\RuntimeException;
  *
  * Example:
  *
- *     $token = new TimeoutCancellation($loop, 2.5);
- *     // 2.5 seconds later: OperationTimedOutException 2401
+ * ```php
+ * use KaririCode\EventLoop\Core\Cancellation\TimeoutCancellation;
+ * use KaririCode\EventLoop\Exception\OperationTimedOutException;
+ * use KaririCode\EventLoop\LoopDriver;
+ *
+ * $loop = new LoopDriver();
+ * $timeout = new TimeoutCancellation($loop, 0.01);
+ * $loop->delay(0.03, static fn () => null);
+ * $loop->run();
+ * try {
+ *     $timeout->token->throwIfCancelled();
+ * } catch (OperationTimedOutException $e) {
+ *     $refused = $e->seconds;
+ * }
+ * assert(isset($refused));
+ * assert($refused === 0.01);
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4, E-047, E-073, E-074;
  * ADR-004 (Cooperative Cancellation System); ADR-008, ADR-013.

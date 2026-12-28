@@ -26,9 +26,21 @@ use KaririCode\Exception\NotFoundException;
  *
  * Example:
  *
- *     $id = $loop->delay(0.0, static fn () => null);
- *     $loop->run();
- *     $loop->enable($id);   // UnknownCallbackException 2050: the delay already ran
+ * ```php
+ * use KaririCode\EventLoop\Exception\UnknownCallbackException;
+ * use KaririCode\EventLoop\LoopDriver;
+ *
+ * $loop = new LoopDriver();
+ * $id = $loop->delay(0.0, static fn () => null);
+ * $loop->run();   // the delay ran, so its id is gone
+ * try {
+ *     $loop->enable($id);
+ * } catch (UnknownCallbackException $e) {
+ *     $refused = $e->callbackId;
+ * }
+ * assert(isset($refused));
+ * assert($refused === $id);
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4, E-047, E-073, E-074;
  * ADR-002 (Unified Callback Registry); ADR-008, ADR-013.

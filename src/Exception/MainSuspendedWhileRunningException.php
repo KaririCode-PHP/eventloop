@@ -27,8 +27,21 @@ use KaririCode\Exception\ConfigurationException;
  *
  * Example:
  *
- *     $loop->defer(static fn () => $loop->getSuspension()->suspend());
- *     $loop->run();   // MainSuspendedWhileRunningException 2002
+ * ```php
+ * use KaririCode\EventLoop\Exception\EventLoopCode;
+ * use KaririCode\EventLoop\Exception\MainSuspendedWhileRunningException;
+ * use KaririCode\EventLoop\LoopDriver;
+ *
+ * $loop = new LoopDriver();
+ * $loop->defer(static fn () => $loop->createSuspension()->suspend());
+ * try {
+ *     $loop->run();
+ * } catch (MainSuspendedWhileRunningException $e) {
+ *     $refused = $e->errorCode;
+ * }
+ * assert(isset($refused));
+ * assert($refused === EventLoopCode::MainSuspendedWhileRunning);
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4, E-047, E-073, E-074;
  * ADR-003 (Fiber-Based Suspension API); ADR-008, ADR-013.

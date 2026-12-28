@@ -24,11 +24,18 @@ use KaririCode\EventLoop\Exception\InvalidDelayException;
  *
  * Example:
  *
- *     use KaririCode\EventLoop\Core\Timer\TimerScheduler;
+ * ```php
+ * use KaririCode\EventLoop\Core\Timer\TimerScheduler;
  *
- *     $timers = new TimerScheduler();
- *     $timers->addTimer(0.25, static fn () => print "fired\n");
- *     $timers->tick(TimerScheduler::now() + 0.3); // fires it
+ * $timers = new TimerScheduler();
+ * $fired = [];
+ * $timers->addTimer(0.25, static function () use (&$fired): void {
+ *     $fired[] = 'reminder';
+ * });
+ *
+ * assert($timers->tick(TimerScheduler::now()) === 0);
+ * assert($timers->tick(TimerScheduler::now() + 0.3) === 1 && $fired === ['reminder']);
+ * ```
  *
  * References: ADR-001 (Composition-Based Loop Architecture); PHP manual,
  * hrtime().

@@ -28,11 +28,13 @@ use KaririCode\Exception\ErrorCode;
  *
  * Example:
  *
- *     try {
- *         $loop->enable($callbackId);
- *     } catch (UnknownCallbackException $e) {
- *         $e->errorCode;   // EventLoopCode::UnknownCallback (2050)
- *     }
+ * ```php
+ * use KaririCode\EventLoop\Exception\EventLoopCode;
+ *
+ * $code = EventLoopCode::UnknownCallback;
+ *
+ * assert($code->value === 2050 && EventLoopCode::prefix() === 'EL');
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4; kariricode/exception
  * ErrorCode and CODE-BLOCKS.md; ADR-008, ADR-013 (one final class per

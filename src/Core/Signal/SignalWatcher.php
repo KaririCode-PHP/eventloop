@@ -27,11 +27,20 @@ use KaririCode\EventLoop\Exception\SignalsUnavailableException;
  *
  * Example:
  *
- *     use KaririCode\EventLoop\Core\Signal\SignalWatcher;
+ * ```php
+ * use KaririCode\EventLoop\Core\Signal\SignalWatcher;
  *
- *     $watcher = new SignalWatcher();
- *     $watcher->add(SIGTERM, 'signal_1', static fn (int $signal) => $server->drain());
- *     $watcher->processPending(); // runs the callback if SIGTERM arrived
+ * $watcher = new SignalWatcher();
+ * $received = 0;
+ * $watcher->add(SIGUSR1, 'signal_1', static function (int $signal) use (&$received): void {
+ *     $received = $signal;
+ * });
+ * posix_kill(getmypid(), SIGUSR1);
+ * $watcher->processPending();   // the callback runs here, not inside the signal handler
+ *
+ * assert($received === SIGUSR1);
+ * $watcher->remove('signal_1');
+ * ```
  *
  * References: ADR-001 (Composition-Based Loop Architecture); ADR-006
  * (Signals, EINTR and the Error Handler); PHP manual, pcntl_signal() and

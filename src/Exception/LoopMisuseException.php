@@ -32,11 +32,22 @@ use Throwable;
  *
  * Example:
  *
- *     try {
- *         $loop->run();
- *     } catch (LoopMisuseException $e) {
- *         $log->error($e->getMessage(), ['code' => $e->errorCode->value]);
- *     }
+ * ```php
+ * use KaririCode\EventLoop\Exception\EventLoopCode;
+ * use KaririCode\EventLoop\Exception\LoopMisuseException;
+ * use KaririCode\EventLoop\LoopDriver;
+ *
+ * $loop = new LoopDriver();
+ * $suspension = $loop->createSuspension();
+ * $suspension->resume('paid');
+ * try {
+ *     $suspension->resume('paid again');
+ * } catch (LoopMisuseException $e) {
+ *     $refused = $e->errorCode;
+ * }
+ * assert(isset($refused));
+ * assert($refused === EventLoopCode::SuspensionResumedTwice);
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4; ADR-003 (Fiber-Based
  * Suspension API); ADR-008, ADR-013.

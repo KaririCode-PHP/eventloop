@@ -20,11 +20,17 @@ use KaririCode\EventLoop\Exception\OperationCancelledException;
  *
  * Example:
  *
- *     use KaririCode\EventLoop\Core\Cancellation\CancellationSource;
+ * ```php
+ * use KaririCode\EventLoop\Core\Cancellation\CancellationSource;
+ * use KaririCode\EventLoop\LoopDriver;
  *
- *     $source = new CancellationSource();
- *     $loop->delay(5.0, static fn () => $source->cancel('took too long'));
- *     $download->start($source->token); // the operation watches the token, never the source
+ * $loop = new LoopDriver();
+ * $source = new CancellationSource();
+ * $loop->delay(0.01, static fn () => $source->cancel('the download took too long'));
+ * $loop->run();
+ *
+ * assert($source->isCancelled() && $source->token->isCancelled());
+ * ```
  *
  * References: ADR-004 (Cooperative Cancellation System); ADR-008
  * (Exceptions and the EL Code Block).

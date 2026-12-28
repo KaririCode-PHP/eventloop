@@ -25,9 +25,18 @@ namespace KaririCode\EventLoop\Contract;
  *
  * Example:
  *
- *     $backend = LoopBackend::native();
- *     $backend->adapter->enqueueTick(static fn () => print "next tick\n");
- *     $backend->adapter->tick(0.05); // runs it, then waits up to 50 ms for I/O
+ * ```php
+ * use KaririCode\EventLoop\Core\Adapter\LoopBackend;
+ *
+ * $backend = LoopBackend::native();
+ * $ran = false;
+ * $backend->adapter->enqueueTick(static function () use (&$ran): void {
+ *     $ran = true;
+ * });
+ * $backend->adapter->tick(0.0);   // runs it, then waits for I/O no longer than allowed
+ *
+ * assert($ran && $backend->adapter->name !== '');
+ * ```
  *
  * References: ADR-001 (Composition-Based Loop Architecture); ADR-010 (The
  * Native Adapter Only).

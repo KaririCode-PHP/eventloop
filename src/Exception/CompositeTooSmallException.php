@@ -26,7 +26,20 @@ use KaririCode\Exception\ConfigurationException;
  *
  * Example:
  *
- *     new CompositeCancellation($token);   // CompositeTooSmallException 2450
+ * ```php
+ * use KaririCode\EventLoop\Core\Cancellation\CancellationSource;
+ * use KaririCode\EventLoop\Core\Cancellation\CompositeCancellation;
+ * use KaririCode\EventLoop\Exception\CompositeTooSmallException;
+ *
+ * $source = new CancellationSource();
+ * try {
+ *     new CompositeCancellation($source->token);
+ * } catch (CompositeTooSmallException $e) {
+ *     $refused = $e->tokens;
+ * }
+ * assert(isset($refused));
+ * assert($refused === 1);
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4, E-047, E-073, E-074;
  * ADR-004 (Cooperative Cancellation System); ADR-008, ADR-013.

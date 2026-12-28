@@ -47,12 +47,20 @@ use KaririCode\EventLoop\Exception\RunWhileRunningException;
  *
  * Example:
  *
- *     use KaririCode\EventLoop\LoopDriver;
+ * ```php
+ * use KaririCode\EventLoop\LoopDriver;
  *
- *     $loop = new LoopDriver(); // the native adapter on stream_select
- *     $loop->handleErrorsWith(static fn (\Throwable $error) => $logger->error($error->getMessage()));
- *     $loop->delay(0.5, static fn () => print "done\n");
- *     $loop->run();
+ * $loop = new LoopDriver();   // the native adapter, on stream_select()
+ * $failures = [];
+ * $loop->handleErrorsWith(static function (Throwable $error) use (&$failures): void {
+ *     $failures[] = $error->getMessage();
+ * });
+ * $loop->defer(static fn () => throw new RuntimeException('mail server down'));
+ * $loop->delay(0.01, static fn () => null);
+ * $loop->run();   // one failing callback does not stop the others
+ *
+ * assert($failures === ['mail server down'] && $loop->activeTimerCount === 0);
+ * ```
  *
  * References: ADR-001 (Composition-Based Loop Architecture); ADR-002
  * (Unified Callback Registry); ADR-003 (Fiber-Based Suspension API); ADR-006

@@ -24,8 +24,22 @@ use KaririCode\Exception\ConfigurationException;
  *
  * Example:
  *
- *     fclose($socket);
- *     $loop->onReadable($socket, $read);   // InvalidStreamException 2200
+ * ```php
+ * use KaririCode\EventLoop\Exception\EventLoopCode;
+ * use KaririCode\EventLoop\Exception\InvalidStreamException;
+ * use KaririCode\EventLoop\LoopDriver;
+ *
+ * $loop = new LoopDriver();
+ * $socket = fopen('php://memory', 'r');
+ * fclose($socket);
+ * try {
+ *     $loop->onReadable($socket, static fn () => null);
+ * } catch (InvalidStreamException $e) {
+ *     $refused = $e->errorCode;
+ * }
+ * assert(isset($refused));
+ * assert($refused === EventLoopCode::InvalidStream);
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4, E-073; PHP manual,
  * stream_select(); ADR-008, ADR-013.

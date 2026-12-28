@@ -26,11 +26,21 @@ use Throwable;
  *
  * Example:
  *
- *     try {
- *         $token->throwIfCancelled();
- *     } catch (CancelledException) {
- *         return;   // stop the work quietly
- *     }
+ * ```php
+ * use KaririCode\EventLoop\Core\Cancellation\CancellationSource;
+ * use KaririCode\EventLoop\Exception\CancelledException;
+ * use KaririCode\EventLoop\Exception\EventLoopCode;
+ *
+ * $source = new CancellationSource();
+ * $source->cancel('order withdrawn');
+ * try {
+ *     $source->token->throwIfCancelled();
+ * } catch (CancelledException $e) {
+ *     $refused = $e->errorCode;
+ * }
+ * assert(isset($refused));
+ * assert($refused === EventLoopCode::Cancelled);
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4; ADR-004 (Cooperative
  * Cancellation System); ADR-008, ADR-013.

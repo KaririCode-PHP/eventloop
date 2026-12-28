@@ -26,8 +26,21 @@ use KaririCode\Exception\ConfigurationException;
  *
  * Example:
  *
- *     $loop->defer(static fn () => $loop->run());
- *     $loop->run();   // RunWhileRunningException 2004
+ * ```php
+ * use KaririCode\EventLoop\Exception\EventLoopCode;
+ * use KaririCode\EventLoop\Exception\RunWhileRunningException;
+ * use KaririCode\EventLoop\LoopDriver;
+ *
+ * $loop = new LoopDriver();
+ * $loop->defer(static fn () => $loop->run());
+ * try {
+ *     $loop->run();
+ * } catch (RunWhileRunningException $e) {
+ *     $refused = $e->errorCode;
+ * }
+ * assert(isset($refused));
+ * assert($refused === EventLoopCode::RunWhileRunning);
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4, E-047, E-073, E-074;
  * ADR-001 (Composition Architecture); ADR-008, ADR-013.

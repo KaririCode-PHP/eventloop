@@ -21,17 +21,18 @@ use KaririCode\EventLoop\Exception\CompositeTooSmallException;
  *
  * Example:
  *
- *     use KaririCode\EventLoop\Core\Cancellation\CompositeCancellation;
- *     use KaririCode\EventLoop\Core\Cancellation\TimeoutCancellation;
+ * ```php
+ * use KaririCode\EventLoop\Core\Cancellation\CancellationSource;
+ * use KaririCode\EventLoop\Core\Cancellation\CompositeCancellation;
  *
- *     $timeout = new TimeoutCancellation($loop, 30.0);
- *     $combined = new CompositeCancellation($timeout->token, $shutdown->token);
- *     try {
- *         $result = $worker->run($combined->token);
- *     } finally {
- *         $combined->dispose();
- *         $timeout->dispose();
- *     }
+ * $userAbort = new CancellationSource();
+ * $shutdown = new CancellationSource();
+ * $either = new CompositeCancellation($userAbort->token, $shutdown->token);
+ * $shutdown->cancel('deploy');
+ *
+ * assert($either->token->isCancelled());
+ * $either->dispose();
+ * ```
  *
  * References: ADR-004 (Cooperative Cancellation System); ADR-008
  * (Exceptions and the EL Code Block).

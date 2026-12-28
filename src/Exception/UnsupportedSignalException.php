@@ -25,11 +25,20 @@ use Throwable;
  *
  * Example:
  *
- *     try {
- *         $loop->onSignal(SIGTERM, $shutdown);
- *     } catch (UnsupportedSignalException) {
- *         $supervisor->useItsOwnSignals();
- *     }
+ * ```php
+ * use KaririCode\EventLoop\Exception\EventLoopCode;
+ * use KaririCode\EventLoop\Exception\UnsupportedSignalException;
+ * use KaririCode\EventLoop\LoopDriver;
+ *
+ * $loop = new LoopDriver();
+ * try {
+ *     $loop->onSignal(SIGSTOP, static fn () => null);
+ * } catch (UnsupportedSignalException $e) {
+ *     $refused = $e->errorCode;
+ * }
+ * assert(isset($refused));
+ * assert($refused === EventLoopCode::SignalNotCatchable);
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4; ADR-006 (Signals, EINTR
  * and the Error Handler); ADR-008, ADR-013.

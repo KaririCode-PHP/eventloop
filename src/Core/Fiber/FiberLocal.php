@@ -22,10 +22,18 @@ namespace KaririCode\EventLoop\Core\Fiber;
  *
  * Example:
  *
- *     use KaririCode\EventLoop\Core\Fiber\FiberLocal;
+ * ```php
+ * use KaririCode\EventLoop\Core\Fiber\FiberLocal;
  *
- *     $traceId = new FiberLocal(static fn (): string => bin2hex(random_bytes(8)));
- *     (new \Fiber(static fn () => $logger->info('handled', ['trace' => $traceId->current()])))->start();
+ * $tenant = new FiberLocal(static fn (): string => 'public');
+ * $tenant->assign('acme');
+ * $seen = null;
+ * (new Fiber(static function () use ($tenant, &$seen): void {
+ *     $seen = $tenant->current();   // a fiber has its own value
+ * }))->start();
+ *
+ * assert($seen === 'public' && $tenant->current() === 'acme');
+ * ```
  *
  * References: ADR-003 (Fiber-Based Suspension API); PHP manual, WeakMap.
  *

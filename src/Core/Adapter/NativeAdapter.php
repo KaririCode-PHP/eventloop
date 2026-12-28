@@ -27,10 +27,22 @@ use KaririCode\EventLoop\Core\Timer\TimerScheduler;
  *
  * Example:
  *
- *     use KaririCode\EventLoop\Core\Adapter\LoopBackend;
+ * ```php
+ * use KaririCode\EventLoop\Core\Adapter\NativeAdapter;
+ * use KaririCode\EventLoop\Core\Signal\SignalWatcher;
+ * use KaririCode\EventLoop\Core\Stream\StreamWatcher;
+ * use KaririCode\EventLoop\Core\Timer\TimerScheduler;
  *
- *     $backend = LoopBackend::native();
- *     $backend->adapter->tick(0.05); // nothing watched: returns at once
+ * [$timers, $fired] = [new TimerScheduler(), false];
+ * $adapter = new NativeAdapter($timers, new StreamWatcher(), new SignalWatcher());
+ * $timers->addTimer(0.01, static function () use (&$fired): void {
+ *     $fired = true;
+ * });
+ * $adapter->tick(0.02);   // nothing is due yet: sleeps until the timer is
+ * $adapter->tick(0.0);
+ *
+ * assert($fired);
+ * ```
  *
  * References: ADR-001 (Composition-Based Loop Architecture); ADR-006
  * (Signals, EINTR and the Error Handler); ADR-010 (The Native Adapter

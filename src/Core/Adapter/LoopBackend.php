@@ -26,10 +26,16 @@ use KaririCode\EventLoop\Core\Timer\TimerScheduler;
  *
  * Example:
  *
- *     use KaririCode\EventLoop\Core\Adapter\LoopBackend;
- *     use KaririCode\EventLoop\LoopDriver;
+ * ```php
+ * use KaririCode\EventLoop\Core\Adapter\LoopBackend;
+ * use KaririCode\EventLoop\LoopDriver;
  *
- *     $loop = new LoopDriver(LoopBackend::native()); // what new LoopDriver() does
+ * $backend = LoopBackend::native();
+ * $loop = new LoopDriver($backend);
+ * $loop->delay(0.0, static fn () => null);
+ *
+ * assert(count($backend->timers) === 1);   // the loop and the adapter share these instances
+ * ```
  *
  * References: ADR-001 (Composition-Based Loop Architecture); ADR-010 (The
  * Native Adapter Only).

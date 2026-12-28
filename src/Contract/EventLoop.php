@@ -38,10 +38,20 @@ use KaririCode\EventLoop\Exception\UnsupportedSignalException;
  *
  * Example:
  *
- *     $tick = $loop->repeat(1.0, static fn () => print "tick\n");
- *     $loop->delay(3.5, static fn () => $loop->cancel($tick));
- *     $loop->defer(static fn () => print "first, on the next tick\n");
- *     $loop->run(); // returns when no referenced callback is left, or on stop()
+ * ```php
+ * use KaririCode\EventLoop\LoopDriver;
+ *
+ * $loop = new LoopDriver();
+ * $sent = [];
+ * $retry = $loop->repeat(0.01, static function () use (&$sent, &$retry, $loop): void {
+ *     $sent[] = 'order 1042';
+ *     if (count($sent) === 3) {
+ *         $loop->cancel($retry);
+ *     }
+ * });
+ * $loop->run();   // returns when no referenced callback is left
+ * assert(count($sent) === 3);
+ * ```
  *
  * References: ADR-001 (Composition-Based Loop Architecture); ADR-002
  * (Unified Callback Registry); ADR-003 (Fiber-Based Suspension API); ADR-004

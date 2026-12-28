@@ -26,8 +26,23 @@ use KaririCode\Exception\ConfigurationException;
  *
  * Example:
  *
- *     $suspension->suspend();   // in a fiber, while it waits already
- *     $suspension->suspend();   // SuspensionReusedException 2001
+ * ```php
+ * use KaririCode\EventLoop\Exception\EventLoopCode;
+ * use KaririCode\EventLoop\Exception\SuspensionReusedException;
+ * use KaririCode\EventLoop\LoopDriver;
+ *
+ * $loop = new LoopDriver();
+ * $suspension = $loop->createSuspension();
+ * $suspension->resume(1);
+ * $suspension->suspend();   // returns 1 at once; the suspension is now used up
+ * try {
+ *     $suspension->suspend();
+ * } catch (SuspensionReusedException $e) {
+ *     $refused = $e->errorCode;
+ * }
+ * assert(isset($refused));
+ * assert($refused === EventLoopCode::SuspensionReused);
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4, E-047, E-073, E-074;
  * ADR-003 (Fiber-Based Suspension API); ADR-008, ADR-013.

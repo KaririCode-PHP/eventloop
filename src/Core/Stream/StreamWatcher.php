@@ -22,11 +22,22 @@ use KaririCode\EventLoop\Exception\InvalidStreamException;
  *
  * Example:
  *
- *     use KaririCode\EventLoop\Core\Stream\StreamWatcher;
+ * ```php
+ * use KaririCode\EventLoop\Core\Stream\StreamWatcher;
  *
- *     $watcher = new StreamWatcher();
- *     $watcher->addRead($socket, 'readable_1', static fn ($stream) => fread($stream, 8192));
- *     $watcher->remove('readable_1');
+ * $socket = fopen('php://memory', 'w+');
+ * fwrite($socket, 'order 1042');
+ * rewind($socket);
+ * $read = '';
+ * $watcher = new StreamWatcher();
+ * $watcher->addRead($socket, 'readable_1', static function ($stream) use (&$read): void {
+ *     $read = fread($stream, 8192);
+ * });
+ * $watcher->dispatch([$socket], []);   // what stream_select() reported ready
+ *
+ * assert($read === 'order 1042' && count($watcher) === 1);
+ * $watcher->remove('readable_1');
+ * ```
  *
  * References: ADR-001 (Composition-Based Loop Architecture); ADR-002
  * (Unified Callback Registry); PHP manual, stream_select().
