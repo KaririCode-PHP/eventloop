@@ -8,6 +8,14 @@ follows [Semantic Versioning](https://semver.org/).
 
 ### Security
 
+- One connection too many could stop a whole server. A stream whose descriptor is
+  numbered 1024 or above on most builds made `stream_select()` fail for every
+  stream: no stream callback ran any more, nothing was reported, and the loop
+  used a whole core. `onReadable()`, `onWritable()` and `enable()` now refuse
+  that stream with `InvalidStreamException` (2200), and the others are still
+  served. In a server, catch the exception where you register a connection, and
+  close that connection ([Streams](README.md#streams)). A process that may not
+  open more than 1024 files (`ulimit -n`) was not affected.
 - A delay, interval or timeout of about 9.2e12 seconds or more could stop every
   other timer of the loop. A finite time, however large, no longer holds back
   the others. A program that takes such a time from outside, for example from a
@@ -15,6 +23,9 @@ follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A stream without a descriptor, such as `php://memory`, is refused with
+  `InvalidStreamException` (2200) when you register it. Alone it ended `run()`
+  with a `ValueError`; next to a socket its callback never ran.
 - After the exception of a callback left `run()`, the loop can run again. The
   other callbacks deferred for the same tick were lost, and the next `run()`
   used a whole core and never returned; a `repeat()` that threw never ran

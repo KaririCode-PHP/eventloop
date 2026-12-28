@@ -414,11 +414,18 @@ final class LoopDriverTest extends TestCase
         $closed = fopen('php://memory', 'r');
         self::assertIsResource($closed);
         fclose($closed);
+        $memory = fopen('php://memory', 'w+'); // open, but nothing select can wait for
+        self::assertIsResource($memory);
+        $this->open[] = $memory;
 
-        try {
-            $loop->onReadable($closed, static fn(): null => null);
-            self::fail('refused');
-        } catch (InvalidStreamException) {
+        foreach ([$closed, $memory] as $stream) {
+            foreach ([$loop->onReadable(...), $loop->onWritable(...)] as $register) {
+                try {
+                    $register($stream, static fn(): null => null);
+                    self::fail('refused');
+                } catch (InvalidStreamException) {
+                }
+            }
         }
 
         $started = hrtime(true);

@@ -6,7 +6,12 @@ namespace KaririCode\EventLoop\Tests\Unit\Core\Adapter;
 
 use KaririCode\EventLoop\Core\Adapter\LoopBackend;
 use KaririCode\EventLoop\Core\Adapter\NativeAdapter;
+use KaririCode\EventLoop\Core\Signal\SignalWatcher;
+use KaririCode\EventLoop\Core\Stream\StreamWatcher;
+use KaririCode\EventLoop\Core\Timer\TimerScheduler;
+use KaririCode\EventLoop\Exception\InvalidStreamException;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RequiresFunction;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -28,7 +33,9 @@ final class NativeAdapterTest extends TestCase
     protected function tearDown(): void
     {
         foreach ($this->open as $stream) {
-            fclose($stream);
+            if (\is_resource($stream)) {
+                fclose($stream);
+            }
         }
     }
 
@@ -192,6 +199,70 @@ final class NativeAdapterTest extends TestCase
         self::assertLessThan(0.5, (hrtime(true) - $started) / 1e9, 'the next tick has work to do');
     }
 
+    #[Group('fail-closed')]
+    #[Test]
+    public function aStreamWithoutADescriptorIsRefusedInBothDirections(): void
+    {
+        $memory = fopen('php://memory', 'w+');
+        self::assertIsResource($memory);
+        $this->open[] = $memory;
+        $streams = $this->backend->streams;
+        error_clear_last();
+
+        foreach ([$streams->addRead(...), $streams->addWrite(...)] as $add) {
+            self::assertSame(2200, self::codeOfTheRefusal(static fn() => $add($memory, 'stream_1', static fn(): null => null)));
+        }
+
+        self::assertFalse($streams->hasStreams(), 'a refused stream is not watched');
+        self::assertNull(error_get_last(), 'the refusal is the exception, not a warning');
+    }
+
+    #[Group('fail-closed')]
+    #[RequiresFunction('posix_setrlimit')]
+    #[Test]
+    public function aDescriptorAboveTheLimitOfSelectIsRefusedAndTheOthersAreServed(): void
+    {
+        [$a, $b] = $this->pair();
+        $read = '';
+        $streams = $this->backend->streams;
+        $streams->addRead($a, 'readable_1', static function (mixed $stream) use (&$read): void {
+            self::assertIsResource($stream);
+            $read = fread($stream, 16);
+        });
+        fwrite($b, 'order 1042');
+        $oneTooMany = $this->streamAboveTheLimitOfSelect();
+
+        foreach ([$streams->addRead(...), $streams->addWrite(...)] as $add) {
+            self::assertSame(2200, self::codeOfTheRefusal(static fn() => $add($oneTooMany, 'stream_2', static fn(): null => null)));
+        }
+
+        $this->backend->adapter->tick(1.0);
+        self::assertSame('order 1042', $read);
+    }
+
+    #[Group('fail-closed')]
+    #[RequiresFunction('posix_setrlimit')]
+    #[Test]
+    public function aSelectThatFailsWithoutASignalEndsTheTick(): void
+    {
+        [$a, $b] = $this->pair();
+        $read = '';
+        $streams = new StreamWatcher();
+        $streams->addRead($a, 'readable_1', static function (mixed $stream) use (&$read): void {
+            self::assertIsResource($stream);
+            $read = fread($stream, 16);
+        });
+        $streams->addRead($this->streamAboveTheLimitOfSelect(), 'readable_2', static fn(): null => null); // no adapter could refuse it yet
+        $adapter = new NativeAdapter(timers: new TimerScheduler(), streams: $streams, signals: new SignalWatcher());
+        fwrite($b, 'order 1042');
+
+        self::assertSame(2200, self::codeOfTheRefusal(static fn() => $adapter->tick(1.0)), 'not taken for an interrupted wait');
+
+        $streams->remove('readable_2');
+        $adapter->tick(1.0);
+        self::assertSame('order 1042', $read, 'without that stream the others are served again');
+    }
+
     #[RequiresFunction('posix_kill')]
     #[Test]
     public function aSignalPendingBeforeTheTickRunsBeforeTheWait(): void
@@ -258,6 +329,63 @@ final class NativeAdapterTest extends TestCase
         self::assertLessThan(2.5, (hrtime(true) - $started) / 1e9, 'the signal ended the select early');
         self::assertCount(0, $reads, 'an interrupted select reports no stream as ready');
         self::assertNull(error_get_last(), 'its warning is swallowed by the scoped handler');
+    }
+
+    #[RequiresFunction('pcntl_async_signals')]
+    #[Test]
+    public function aSignalHandlerOfTheApplicationMayCloseTheLastStreamDuringTheWait(): void
+    {
+        [$a] = $this->pair();
+        $this->backend->streams->addRead($a, 'readable_1', static fn(): null => null);
+        $async = pcntl_async_signals(true);
+        pcntl_signal(\SIGALRM, static fn(): bool => fclose($a));
+        pcntl_alarm(1);
+        $started = hrtime(true);
+
+        try {
+            $this->backend->adapter->tick(3.0);
+        } finally {
+            pcntl_alarm(0);
+            pcntl_signal(\SIGALRM, \SIG_DFL);
+            pcntl_async_signals($async);
+        }
+
+        self::assertLessThan(2.5, (hrtime(true) - $started) / 1e9, 'the signal ended the tick');
+        self::assertSame(['readable_1'], $this->backend->streams->closedKeys());
+    }
+
+    /** @param \Closure(): mixed $refused */
+    private static function codeOfTheRefusal(\Closure $refused): ?int
+    {
+        try {
+            $refused();
+        } catch (InvalidStreamException $e) {
+            return $e->getCode();
+        }
+
+        return null;
+    }
+
+    /** @return resource a stream whose descriptor is numbered PHP_FD_SETSIZE or above */
+    private function streamAboveTheLimitOfSelect()
+    {
+        $limits = posix_getrlimit(\POSIX_RLIMIT_NOFILE);
+        self::assertIsArray($limits);
+        [$soft, $hard] = $limits; // each a number, or the word "unlimited"
+        $needed = \PHP_FD_SETSIZE + 100;
+
+        if (\is_int($soft) && $soft < $needed && !posix_setrlimit(\POSIX_RLIMIT_NOFILE, $needed, \is_int($hard) ? $hard : -1)) {
+            self::markTestSkipped('this process may not open ' . $needed . ' files');
+        }
+
+        // The system gives out the lowest free number, so the last of these is above the limit
+        for ($opened = 0; $opened <= \PHP_FD_SETSIZE; ++$opened) {
+            $stream = fopen('/dev/null', 'r');
+            self::assertIsResource($stream);
+            $this->open[] = $stream;
+        }
+
+        return $stream;
     }
 
     /** @return array{resource, resource} */

@@ -7,6 +7,7 @@ namespace KaririCode\EventLoop\Contract;
 use KaririCode\EventLoop\Core\Fiber\Suspension;
 use KaririCode\EventLoop\Exception\InvalidStreamException;
 use KaririCode\EventLoop\Exception\LoopMisuseException;
+use KaririCode\EventLoop\Exception\RunWhileRunningException;
 use KaririCode\EventLoop\Exception\UnknownCallbackException;
 use KaririCode\EventLoop\Exception\UnsupportedSignalException;
 
@@ -71,6 +72,14 @@ interface EventLoop
 {
     // ── Lifecycle ────────────────────────────────────────────────────────
 
+    /**
+     * Run the callbacks as their moments come, until none that is enabled and
+     * referenced is left or stop() is called.
+     *
+     * @throws RunWhileRunningException when run() has not returned yet (2004)
+     * @throws InvalidStreamException   when the loop can no longer wait for a stream it watches (2200); cancel the callbacks of that stream before the next run()
+     * @throws \Throwable               what a callback throws, when there is no error handler
+     */
     public function run(): void;
 
     public function stop(): void;
@@ -131,7 +140,7 @@ interface EventLoop
      *
      * @return string Callback id
      *
-     * @throws InvalidStreamException for a value that is not an open stream (2200)
+     * @throws InvalidStreamException for a value that is not an open stream, or a stream the loop cannot watch (2200)
      */
     public function onReadable($stream, callable $callback): string;
 
@@ -144,7 +153,7 @@ interface EventLoop
      *
      * @return string Callback id
      *
-     * @throws InvalidStreamException for a value that is not an open stream (2200)
+     * @throws InvalidStreamException for a value that is not an open stream, or a stream the loop cannot watch (2200)
      */
     public function onWritable($stream, callable $callback): string;
 

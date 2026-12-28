@@ -41,10 +41,11 @@ read from a stream is never interpreted by the loop; the callback reads it.
 | Reentrancy: a signal callback running in the middle of another callback, on half-updated state | the pcntl handler only records the signal; callbacks run on the loop, between callbacks, and asynchronous signals are never turned on (ADR-006) |
 | Another component's signal handling broken by the loop | the handler that was installed before is put back when the last callback for a signal goes; a loop that watches no signal never dispatches the process's signals |
 | A loop that never ends, or spins a core: a callback that cannot fire, a closed stream, a self-deferring callback, a callback that throws, signals with nothing else to wait for | refused registrations leave nothing behind; closed streams have their callbacks cancelled; deferred callbacks deferred by deferred callbacks wait for the next tick; an exception that leaves `run()` loses no other callback, so the next `run()` goes on with them and returns when none is left; with only signals watched a tick sleeps |
+| One connection too many stops all of them: a descriptor numbered FD_SETSIZE or above makes `stream_select()` fail for every stream | the stream is refused when it is registered (2200) and the others are still served; a select that fails later without a signal ends `run()` with the same exception instead of spinning |
 | Unbounded timers from untrusted times | negative, infinite and NAN times are refused (2100); a finite one, however large, does not hold back the other timers |
 | A stale waiter resumed with another request's value | a suspension is single-use: resuming it twice or suspending it again throws (2000, 2001) |
 | Listener leaks on long-lived cancellation tokens | `onCancel()` returns a subscription id, and `CompositeCancellation::dispose()` unsubscribes from its sources |
-| Errors hidden by suppression | no `@`: the select's warning goes to a handler scoped to that one call |
+| Errors hidden by suppression | no `@`: a handler scoped to that one call discards the warnings of `stream_select()`, and a wait that failed for another reason than a signal is thrown (2200) |
 | Log injection through exception messages | messages are fixed text; a callback id or cancellation reason is typed data on the exception, never text of its message (ADR-013) |
 | State shared across requests on persistent runtimes | no static state and no process-wide loop (ADR-007) |
 
@@ -54,8 +55,9 @@ Out of scope, by design:
   and a callback that blocks or never returns stalls the loop.
 - Protection against a callback that consumes a stream another callback
   also watches; that is the application's protocol.
-- Descriptors numbered FD_SETSIZE or above, which `stream_select()` cannot
-  watch (ADR-010).
+- Serving more connections than `stream_select()` can watch: a descriptor
+  numbered FD_SETSIZE or above (1024 on most builds) is refused (2200), and the
+  application closes that connection (ADR-010).
 - Secrets: the loop stores no credentials and reads no data.
 
 ## ASVS 5.0 requirement map
@@ -68,8 +70,8 @@ reasoning. Requirement texts:
 
 | Requirement | Level | What the package does | Left to the application | Evidence |
 |---|---|---|---|---|
-| V2.2.1 input validation | 1 | negative, infinite and NAN times are refused (2100), and a finite one, however large, does not hold back the other timers; SIGKILL, SIGSTOP and out-of-range signal numbers are refused before PHP would end the process (2301); a refused registration leaves nothing behind | — | `aDelayMustBeAFiniteNumberOfSecondsZeroOrMore`, `aTimerFarInTheFutureDoesNotHoldBackTheOthers`, `aTimeoutMustBeAValidDelay`, `uncatchableSignalsAreRefusedBeforePhpEndsTheProcess`, `aRefusedRegistrationLeavesNothingBehind` |
-| V15.2.2 resource-demanding functionality | 2 | the loop never spins: a tick waits for the next timer but not past it, and with only signals watched it sleeps; closed streams have their callbacks cancelled; `CompositeCancellation::dispose()` unsubscribes from its sources | keep callbacks from blocking: one blocked callback stalls the loop | `onlySignalsWatchedMeansWaitingNotSpinning`, `aTickWaitsForTheNextTimerButNotPastIt`, `aClosedStreamCannotBeEnabledAgain`, `aDisposedCompositeLeavesItsSourcesAlone` |
+| V2.2.1 input validation | 1 | negative, infinite and NAN times are refused (2100), and a finite one, however large, does not hold back the other timers; SIGKILL, SIGSTOP and out-of-range signal numbers are refused before PHP would end the process (2301); a value that is not an open stream, and a stream that `stream_select()` cannot watch, are refused (2200); a refused registration leaves nothing behind | — | `aDelayMustBeAFiniteNumberOfSecondsZeroOrMore`, `aTimerFarInTheFutureDoesNotHoldBackTheOthers`, `aTimeoutMustBeAValidDelay`, `uncatchableSignalsAreRefusedBeforePhpEndsTheProcess`, `onlyOpenStreamResourcesAreAccepted`, `aStreamWithoutADescriptorIsRefusedInBothDirections`, `aRefusedRegistrationLeavesNothingBehind` |
+| V15.2.2 resource-demanding functionality | 2 | a tick waits for the next timer but not past it, and with only signals watched it sleeps; a stream beyond the limit of `stream_select()` is refused and the others are still served (2200), and a select that fails without a signal ends `run()` instead of spinning; closed streams have their callbacks cancelled; `CompositeCancellation::dispose()` unsubscribes from its sources | keep callbacks from blocking: one blocked callback stalls the loop; close a connection whose stream was refused | `onlySignalsWatchedMeansWaitingNotSpinning`, `aTickWaitsForTheNextTimerButNotPastIt`, `aDescriptorAboveTheLimitOfSelectIsRefusedAndTheOthersAreServed`, `aSelectThatFailsWithoutASignalEndsTheTick`, `aClosedStreamCannotBeEnabledAgain`, `aDisposedCompositeLeavesItsSourcesAlone` |
 | V16.4.1 log injection | 2 | messages are fixed text; a callback id or cancellation reason is typed data on the exception, never text of its message (ADR-013) | escape `$callbackId` and `$reason` before logging them | `controlCharactersOfTheCallerNeverReachAMessage` |
 | V16.5.3 fail securely | 2 | a suspension is single-use, so a stale waiter is never resumed with another request's value (2000, 2001); errors are never suppressed with `@`; the signal handler installed before is put back when the last callback for a signal goes | — | `resumingTwiceIsMisuse`, `sourceAvoidsSuppressionAndDebugConstructs`, `theLastRemovalPutsBackThePreviousHandler` |
 

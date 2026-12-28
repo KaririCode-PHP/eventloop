@@ -114,8 +114,11 @@ The public API is every type and member not marked `@internal`.
   disabled MUST throw `InvalidStreamException` 2200; the callback stays
   disabled.
 - Within one tick, readable callbacks run before writable ones.
-- The native adapter cannot watch descriptors numbered at or above
-  FD_SETSIZE (1024 on most builds) — a `stream_select()` limit (ADR-010).
+- The native adapter cannot watch a stream without a descriptor, nor one whose
+  descriptor is numbered at or above FD_SETSIZE (1024 on most builds) — a
+  `stream_select()` limit (ADR-010). `onReadable()`, `onWritable()` and
+  `enable()` MUST refuse such a stream with `InvalidStreamException` 2200; the
+  streams already watched are still served.
 
 ## 7. Signals
 
@@ -166,7 +169,10 @@ The native adapter's `tick($maxWait)` runs, in this order:
 5. the pending signals again.
 
 `stream_select()` runs under a scoped error handler instead of `@`; an
-interrupted select ends the wait and is not retried (ADR-006).
+interrupted select ends the wait and is not retried (ADR-006). A select that
+fails without a signal MUST NOT be taken for an interrupted one: the tick, and
+so `run()`, throws `InvalidStreamException` 2200, and the caller cancels the
+callbacks of that stream before the next `run()`.
 
 An exception of a callback leaves the tick (§14) and MUST NOT lose another
 callback: the deferred callbacks it kept from running stay queued ahead of

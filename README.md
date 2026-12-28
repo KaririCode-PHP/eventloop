@@ -195,9 +195,32 @@ fwrite($client, 'ping');
 $loop->run();
 ```
 
-Several callbacks may watch one stream. `stream_select()` cannot watch a
-descriptor numbered 1024 or above on most builds; ADR-010 explains the
-choice.
+Several callbacks may watch one stream.
+
+`stream_select()` cannot watch a stream without a descriptor, such as
+`php://memory`, nor a descriptor numbered `FD_SETSIZE` or above, which is 1024 on
+most builds ([ADR-010](docs/adr/ADR-010-native-adapter-only.md)). The loop refuses
+such a stream with `InvalidStreamException` (2200) and goes on with the others.
+A server that takes connections from outside closes the one that was refused:
+
+```php
+// illustrative — $listener is your server socket, $serve reads and answers a connection
+use KaririCode\EventLoop\Exception\InvalidStreamException;
+
+$loop->onReadable($listener, static function ($listener) use ($loop, $serve): void {
+    $connection = stream_socket_accept($listener, 0);
+
+    if ($connection === false) {
+        return;
+    }
+
+    try {
+        $loop->onReadable($connection, $serve);
+    } catch (InvalidStreamException) {
+        fclose($connection); // one too many: the others are still served
+    }
+});
+```
 
 ## Signals
 
@@ -295,7 +318,7 @@ is registered through it (ADR-012).
 
 - Callbacks run one at a time in one thread. One that blocks or never returns stops the loop: the package has no time limit for a callback.
 - While it waits, the loop wakes about every 50 ms, and a signal that arrives just before a wait is seen within that time ([ADR-006](docs/adr/ADR-006-signals-eintr-error-handler.md)).
-- The native adapter is built on `stream_select()`, which cannot watch a descriptor numbered `FD_SETSIZE` or above (1024 on most builds) ([ADR-010](docs/adr/ADR-010-native-adapter-only.md)).
+- One process serves at most about a thousand connections: the native adapter is built on `stream_select()`, which cannot watch a descriptor numbered `FD_SETSIZE` or above (1024 on most builds). The loop refuses the stream beyond it (2200), and you close that connection ([Streams](#streams), [ADR-010](docs/adr/ADR-010-native-adapter-only.md)).
 - Signals need ext-pcntl; a daemon that only waits for signals sleeps between ticks ([ADR-006](docs/adr/ADR-006-signals-eintr-error-handler.md)).
 - Cancellation is cooperative: callers must `dispose()` composites built on long-lived tokens ([ADR-004](docs/adr/ADR-004-cooperative-cancellation.md)).
 - ReactPHP code needs an adapter of its own; Revolt code keeps its method names but not its callback signatures ([ADR-011](docs/adr/ADR-011-one-name-per-operation.md)).
@@ -319,7 +342,7 @@ of the block: a timeout is caught as a cancellation.
 | 2004 | `RunWhileRunningException` (Configuration) | `notReentrant` | `run()` while the loop runs |
 | 2050 | `UnknownCallbackException` (NotFound) | `notRegistered` | `enable()` or `reference()` with an unknown id; the id is `$callbackId` |
 | 2100 | `InvalidDelayException` (Configuration) | `notFiniteOrNegative` | a negative, infinite or NAN time |
-| 2200 | `InvalidStreamException` (Configuration) | `notAnOpenStream` | not an open stream |
+| 2200 | `InvalidStreamException` (Configuration) | `notAnOpenStream`, `notSelectable` | not an open stream, or one that `stream_select()` cannot watch |
 | 2300 | `SignalsUnavailableException` (Configuration) | `noPcntl` | a signal watcher without ext-pcntl |
 | 2301 | `SignalNotCatchableException` (Configuration) | `onThisPlatform` | SIGKILL, SIGSTOP or an out-of-range signal; the signal is `$signal` |
 | 2400 | `OperationCancelledException` (Runtime) | `onRequest` | a cancellation source was cancelled; the reason is `$reason` |

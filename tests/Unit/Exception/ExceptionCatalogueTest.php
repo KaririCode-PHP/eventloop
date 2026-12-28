@@ -63,6 +63,7 @@ final class ExceptionCatalogueTest extends TestCase
         yield 'composite' => [static fn() => CompositeTooSmallException::fewerThanTwo(0), EventLoopCode::CompositeTooSmall, Configuration::class, 'A composite cancellation needs at least two tokens.'];
         yield 'unknown callback' => [static fn() => UnknownCallbackException::notRegistered('delay_3'), EventLoopCode::UnknownCallback, NotFound::class, 'No callback is registered under that id.'];
         yield 'stream' => [static fn() => InvalidStreamException::notAnOpenStream(), EventLoopCode::InvalidStream, Configuration::class, 'The value is not an open stream resource.'];
+        yield 'unwatchable stream' => [static fn() => InvalidStreamException::notSelectable(), EventLoopCode::InvalidStream, Configuration::class, 'stream_select() cannot watch the stream: it has no descriptor, or one numbered PHP_FD_SETSIZE or above.'];
         yield 'no pcntl' => [static fn() => SignalsUnavailableException::noPcntl(), EventLoopCode::SignalsUnavailable, Configuration::class, 'Signal watchers need ext-pcntl, which is not loaded.'];
         yield 'uncatchable' => [static fn() => SignalNotCatchableException::onThisPlatform(9), EventLoopCode::SignalNotCatchable, Configuration::class, 'The signal cannot be caught on this platform.'];
         yield 'cancelled' => [static fn() => OperationCancelledException::onRequest(''), EventLoopCode::Cancelled, Runtime::class, 'The operation was cancelled.'];
@@ -89,9 +90,9 @@ final class ExceptionCatalogueTest extends TestCase
     #[Test]
     public function everyCodeHasAFactoryAndSitsInTheElBlock(): void
     {
-        $used = array_map(static fn(array $row): EventLoopCode => $row[1], iterator_to_array(self::factories()));
+        $used = array_map(static fn(array $row): int => $row[1]->value, iterator_to_array(self::factories()));
 
-        self::assertEqualsCanonicalizing(EventLoopCode::cases(), array_values($used), 'one factory per code, no orphan codes');
+        self::assertEqualsCanonicalizing(array_column(EventLoopCode::cases(), 'value'), array_values(array_unique($used)), 'no orphan codes');
         self::assertSame('EL', EventLoopCode::prefix());
         self::assertEquals(new CodeBlock(2000, 2499), EventLoopCode::block());
     }
