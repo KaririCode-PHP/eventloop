@@ -15,9 +15,8 @@ use KaririCode\EventLoop\Exception\InvalidDelayException;
  * not follow wall-clock steps.
  *
  * Preconditions: delays and intervals are finite and 0 or more
- * (LoopMisuseException 2100 otherwise). cancel() is lazy: the entry stays
- * in the heap until it comes up, so a cancelled long timer holds its memory
- * until its due time.
+ * (LoopMisuseException 2100 otherwise). cancel() lets go of the callback
+ * at once; the id and the due time stay in the heap until that time comes.
  *
  * Thread-safety: mutable state of one loop, used from its thread.
  *
@@ -49,7 +48,7 @@ use KaririCode\EventLoop\Exception\InvalidDelayException;
  */
 final class TimerScheduler implements \Countable
 {
-    /** @var \SplPriorityQueue<array{float, int}, TimerEntry> */
+    /** @var \SplPriorityQueue<array{float, int}, string> The id of each timer, at most once */
     private \SplPriorityQueue $queue;
 
     /** @var array<string, TimerEntry> The current entry of each live timer */
@@ -176,15 +175,15 @@ final class TimerScheduler implements \Countable
         }
     }
 
-    /** The earliest entry still live, after dropping cancelled and replaced ones from the top. */
+    /** The live timer due first, after dropping the ids of cancelled ones from the top. */
     private function nextLive(): ?TimerEntry
     {
         while (!$this->queue->isEmpty()) {
-            /** @var TimerEntry $top PHPStan types SplPriorityQueue::top() for every extract flag, not the one the queue keeps (E-077). */
-            $top = $this->queue->top();
+            /** @var string $id PHPStan types SplPriorityQueue::top() for every extract flag, not the one the queue keeps (E-077). */
+            $id = $this->queue->top();
 
-            if (($this->timers[$top->id] ?? null) === $top) {
-                return $top;
+            if (isset($this->timers[$id])) {
+                return $this->timers[$id];
             }
 
             $this->queue->extract();
@@ -196,6 +195,6 @@ final class TimerScheduler implements \Countable
     private function enqueue(TimerEntry $entry): void
     {
         // A max-heap: the earliest time, then the earliest sequence, has the highest priority
-        $this->queue->insert($entry, [-$entry->nextFireTime, -$entry->sequence]);
+        $this->queue->insert($entry->id, [-$entry->nextFireTime, -$entry->sequence]);
     }
 }

@@ -83,6 +83,8 @@ The public API is every type and member not marked `@internal`.
   interval 0 it fires once per tick.
 - A delay MUST be unregistered before its callback runs: `cancel()` of its
   own id inside the callback is a no-op.
+- `cancel()` MUST let go of the callback of a timer at once, not when the timer
+  would have been due.
 - Timer callbacks receive no arguments.
 
 ## 5. Deferred callbacks and microtasks

@@ -116,6 +116,24 @@ final class TimerSchedulerTest extends TestCase
         self::assertNull($timers->nextFireDelay(TimerScheduler::now()), 'the cancelled entry is dropped from the top');
     }
 
+    #[Test]
+    public function aCancelledTimerLetsGoOfItsCallbackAtOnce(): void
+    {
+        $timers = new TimerScheduler();
+        $request = new \stdClass();
+        $held = \WeakReference::create($request);
+        $ids = [
+            $timers->addTimer(3600.0, static fn(): \stdClass => $request),
+            $timers->addPeriodicTimer(3600.0, static fn(): \stdClass => $request),
+        ];
+        unset($request);
+        self::assertNotNull($held->get(), 'a live timer keeps what its callback uses');
+
+        array_map($timers->cancel(...), $ids);
+
+        self::assertNull($held->get(), 'an hour before its due time');
+    }
+
     /** @return iterable<string, array{float}> */
     public static function farDelays(): iterable
     {

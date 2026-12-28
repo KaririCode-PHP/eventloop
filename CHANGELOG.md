@@ -22,6 +22,9 @@ follows [Semantic Versioning](https://semver.org/).
   now.
 - A suspension of {main} whose wait an exception ended no longer stops a later
   `run()` when it is resumed.
+- A cancelled timer lets go of its callback at once. It kept the callback, and
+  what the callback used, until its time came: a server that gives each request
+  a timeout of 30 s held the requests of the last 30 s, although all were done.
 
 ### Changed
 
