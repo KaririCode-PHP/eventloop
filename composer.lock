@@ -4,25 +4,25 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "f6fa53b0cc0d8bac2a7fb608d0000df8",
+    "content-hash": "1f1e89dd5dca2eab7587247b860f717e",
     "packages": [
         {
             "name": "kariricode/async-primitives",
-            "version": "v5.0.0",
+            "version": "v5.1.3",
             "source": {
                 "type": "git",
                 "url": "https://github.com/KaririCode-PHP/async-primitives.git",
-                "reference": "40850bfc8cb215e28cf61d1f4c18000c2667256a"
+                "reference": "3957ad05189443d3172687509cec34005ae5345b"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/KaririCode-PHP/async-primitives/zipball/40850bfc8cb215e28cf61d1f4c18000c2667256a",
-                "reference": "40850bfc8cb215e28cf61d1f4c18000c2667256a",
+                "url": "https://api.github.com/repos/KaririCode-PHP/async-primitives/zipball/3957ad05189443d3172687509cec34005ae5345b",
+                "reference": "3957ad05189443d3172687509cec34005ae5345b",
                 "shasum": ""
             },
             "require": {
                 "kariricode/contract": "^2.14.1",
-                "kariricode/exception": "^2.1",
+                "kariricode/exception": "^2.1 || ^3.0",
                 "php": "^8.4",
                 "psr/clock": "^1.0"
             },
@@ -40,7 +40,7 @@
                         "level": 1,
                         "version": "5.0"
                     },
-                    "spec": "4.6.0",
+                    "spec": "4.11.0",
                     "error-code-range": "AP 1000–1499"
                 },
                 "branch-alias": {
@@ -80,20 +80,21 @@
                 "security": "https://github.com/KaririCode-PHP/async-primitives/security/policy",
                 "source": "https://github.com/KaririCode-PHP/async-primitives"
             },
-            "time": "2026-12-17T04:10:14+00:00"
+            "time": "2026-12-28T18:34:37+00:00",
+            "published-time": "2026-12-28T18:40:30+00:00"
         },
         {
             "name": "kariricode/contract",
-            "version": "v2.16.1",
+            "version": "v2.17.4",
             "source": {
                 "type": "git",
                 "url": "https://github.com/KaririCode-PHP/contract.git",
-                "reference": "021b13589816d1875a963b749d2b0559704b9015"
+                "reference": "6b29e4867a790b0f839bce9e68ac81180f7e7f8a"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/KaririCode-PHP/contract/zipball/021b13589816d1875a963b749d2b0559704b9015",
-                "reference": "021b13589816d1875a963b749d2b0559704b9015",
+                "url": "https://api.github.com/repos/KaririCode-PHP/contract/zipball/6b29e4867a790b0f839bce9e68ac81180f7e7f8a",
+                "reference": "6b29e4867a790b0f839bce9e68ac81180f7e7f8a",
                 "shasum": ""
             },
             "require": {
@@ -110,7 +111,7 @@
                         "level": 1,
                         "version": "5.0"
                     },
-                    "spec": "4.6.0"
+                    "spec": "4.11.0"
                 },
                 "branch-alias": {
                     "dev-main": "2.x-dev"
@@ -147,20 +148,21 @@
                 "issues": "https://github.com/KaririCode-PHP/contract/issues",
                 "source": "https://github.com/KaririCode-PHP/contract"
             },
-            "time": "2026-12-17T03:12:35+00:00"
+            "time": "2026-12-28T18:31:06+00:00",
+            "published-time": "2026-12-28T18:35:47+00:00"
         },
         {
             "name": "kariricode/exception",
-            "version": "v2.1.12",
+            "version": "v3.0.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/KaririCode-PHP/exception.git",
-                "reference": "99e3a63e71a0bad1095d5d28bc4114fb3c2cce34"
+                "reference": "7e1b4b34a13339b3817df732533aea4f04de0b97"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/KaririCode-PHP/exception/zipball/99e3a63e71a0bad1095d5d28bc4114fb3c2cce34",
-                "reference": "99e3a63e71a0bad1095d5d28bc4114fb3c2cce34",
+                "url": "https://api.github.com/repos/KaririCode-PHP/exception/zipball/7e1b4b34a13339b3817df732533aea4f04de0b97",
+                "reference": "7e1b4b34a13339b3817df732533aea4f04de0b97",
                 "shasum": ""
             },
             "require": {
@@ -181,11 +183,11 @@
                         "level": 1,
                         "version": "5.0"
                     },
-                    "spec": "4.6.0",
+                    "spec": "4.11.0",
                     "error-code-range": "EX 1500–1599"
                 },
                 "branch-alias": {
-                    "dev-main": "2.x-dev"
+                    "dev-main": "3.x-dev"
                 }
             },
             "autoload": {
@@ -217,7 +219,8 @@
                 "issues": "https://github.com/KaririCode-PHP/exception/issues",
                 "source": "https://github.com/KaririCode-PHP/exception"
             },
-            "time": "2026-12-17T03:12:40+00:00"
+            "time": "2026-12-28T18:31:23+00:00",
+            "published-time": "2026-12-28T18:36:05+00:00"
         },
         {
             "name": "psr/clock",
@@ -265,7 +268,8 @@
                 "issues": "https://github.com/php-fig/clock/issues",
                 "source": "https://github.com/php-fig/clock/tree/1.0.0"
             },
-            "time": "2022-11-25T14:36:26+00:00"
+            "time": "2022-11-25T14:36:26+00:00",
+            "published-time": "2022-11-25T14:59:22+00:00"
         }
     ],
     "packages-dev": [],
@@ -278,5 +282,5 @@
         "php": "^8.4"
     },
     "platform-dev": {},
-    "plugin-api-version": "2.6.0"
+    "plugin-api-version": "2.11.0"
 }

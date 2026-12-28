@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [6.1.0] — 2026-12-28
+
 ### Security
 
 - One connection too many could stop a whole server. A stream whose descriptor is
@@ -65,12 +67,21 @@ follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **`kariricode/exception` ^3.0 is required.** 2.x is no longer accepted, because its support ends.
+  Exception 3.0 changes no class, family, code or message of the exceptions of this package. Only code that
+  uses `InvalidCodeBlockException`, `InvalidErrorCodeTableException` or `InvalidFailureException` of
+  `kariricode/exception` may have to change: 3.0 replaces the last two by six classes, and every one is
+  built by a named constructor. See its
+  [upgrade guide](https://github.com/KaririCode-PHP/exception/blob/main/UPGRADE.md#upgrading-from-2x-to-30).
 - The tests that expect a refusal form the `fail-closed` group, which
   `composer security` runs.
-- Adopt KaririCode DevKit 1.14.0 and its first-party cognitive
+- Adopt KaririCode DevKit 1.15.0 and its first-party cognitive
   complexity checks (Specification 4.10.1, E-099), replacing the abandoned
   external rule. CI PHAR pins and the tool lock are updated; the analysis
   scope and complexity limits are unchanged.
+- The package declares KaririCode Specification 4.11.0 (`extra.kariricode.spec`), and its quality
+  record is [QD-V4110-COMPLIANCE](docs/quality/QD-V4110-COMPLIANCE.md). CI runs the gates with
+  KaririCode DevKit 1.15.0, pinned by version and SHA-256.
 
 ### Documentation
 
@@ -299,7 +310,10 @@ Delivered as tarballs and never published:
   adapters), the unified callback registry, fiber suspensions and
   cooperative cancellation.
 
-[Unreleased]: https://github.com/KaririCode-PHP/eventloop/compare/v5.0.0...HEAD
+[Unreleased]: https://github.com/KaririCode-PHP/eventloop/compare/v6.1.0...HEAD
+[6.1.0]: https://github.com/KaririCode-PHP/eventloop/compare/v6.0.1...v6.1.0
+[6.0.1]: https://github.com/KaririCode-PHP/eventloop/compare/v6.0.0...v6.0.1
+[6.0.0]: https://github.com/KaririCode-PHP/eventloop/compare/v5.0.0...v6.0.0
 [5.0.0]: https://github.com/KaririCode-PHP/eventloop/compare/v4.2.1...v5.0.0
 [4.2.1]: https://github.com/KaririCode-PHP/eventloop/compare/v4.2.0...v4.2.1
 [4.2.0]: https://github.com/KaririCode-PHP/eventloop/releases/tag/v4.2.0
