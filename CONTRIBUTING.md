@@ -10,7 +10,7 @@ composer security    # audit of the runtime and the toolchain, secret scan
 composer sbom        # CycloneDX 1.5 SBOM
 ```
 
-[KaririCode Devkit](https://github.com/KaririCode-PHP/devkit) (`kcode`) installs the tools and runs this repository's configs (ADR-009). Install 1.14.0 and check it against its published SHA-256. Mutation testing needs pcov or Xdebug; the signal tests need ext-pcntl and ext-posix, and are skipped without them.
+[KaririCode Devkit](https://github.com/KaririCode-PHP/devkit) (`kcode`) installs the tools and runs this repository's configs (ADR-009). Install once the release that `.github/workflows/ci.yml` pins by version and SHA-256. Mutation testing needs pcov or Xdebug; the signal tests need ext-pcntl and ext-posix, and are skipped without them.
 
 ## Code rules (KaririCode Specification 4.8.1)
 

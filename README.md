@@ -10,13 +10,20 @@
 
 Event loop on stream_select: timers, stream readiness, signals, microtasks, fiber suspensions and cancellation.
 
-Everything sits behind one `EventLoop` contract. It runs on `stream_select()`,
-with no extension required; ext-pcntl adds signal watchers.
-[kariricode/async](https://github.com/KaririCode-PHP/async) builds its promises
-on it.
+A PHP process that waits for one socket, one timer or one child does nothing
+else in the meantime. This library lets one process wait for many things at
+once and run a callback, or continue a fiber, when each of them is ready. Use it
+to build a daemon that works every few seconds, a server or relay that talks to
+many sockets, a worker that finishes its current work on SIGTERM, or a call that
+gives up after a time limit.
+
+It works in any PHP 8.4 command-line process, without a framework, a service or
+an extension; signals need ext-pcntl.
 
 ## Contents
 
+- [Overview](#overview)
+- [Features](#features)
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Usage](#usage)
@@ -37,6 +44,67 @@ on it.
 - [Changelog](#changelog)
 - [License](#license)
 
+## Overview
+
+You register callbacks for a time, a stream or a signal, and call `run()`. The
+loop runs each callback when its moment comes, one after the other in one
+thread, and returns when nothing is left to wait for. Code that prefers to read
+from top to bottom waits with a suspension: a fiber stops at that line, the loop
+goes on with the rest, and the line returns the result. Everything is behind the
+`EventLoop` contract, which you create once and pass to the code that needs it.
+
+| You want to | Use | See |
+|---|---|---|
+| run a task after a delay or every few seconds | `delay()` or `repeat()` | [Usage](#usage) |
+| read and write many sockets or pipes in one process | `onReadable()` and `onWritable()` | [Streams](#streams) |
+| finish the current work when the process manager stops the worker | `onSignal()` | [Signals](#signals) |
+| wait for a result without nested callbacks | a suspension | [Suspensions](#suspensions) |
+| give up after a time limit, a user's abort or a shutdown | cancellation tokens | [Cancellation](#cancellation) |
+| stop reading while the consumer is behind | `disable()` and `enable()` | [Callback ids](#callback-ids) |
+
+**Boundaries.** The loop tells you when a stream is ready. Opening it, making it
+non-blocking and speaking its protocol are the application's work. It does not
+turn a blocking call into an asynchronous one: a query through PDO or a
+`sleep()` inside a callback stops every other callback. For promises, channels,
+worker pools and cron schedules on this loop, use
+[`kariricode/async`](https://github.com/KaririCode-PHP/async); to consume jobs
+on it, use the event-loop worker of
+[`kariricode/queue`](https://github.com/KaririCode-PHP/queue).
+
+## Features
+
+- **Timers.** Once or repeated, in seconds with fractions, on a monotonic clock
+  that a change of the system time does not move. A repeated timer runs at most
+  once per tick, so a slow callback does not cause a burst. [Usage](#usage)
+- **Streams.** Readable and writable callbacks for sockets, pipes and other
+  streams that `stream_select()` accepts, several for one stream if you wish. The
+  callbacks of a closed stream are cancelled for you. [Streams](#streams)
+- **Signals.** Callbacks run on the loop, never in the middle of another
+  callback, and the handler that was there before comes back at the end. Needs
+  ext-pcntl. [Signals](#signals)
+- **Deferred work.** `defer()` runs a callback on the next tick; `queue()` runs a
+  microtask right after the current callback.
+  [SPEC-001](docs/spec/SPEC-001-eventloop-contract.md)
+- **Control of each callback.** Cancel it, pause and resume it, or let it run
+  without keeping the process alive. The same calls serve every kind that has an
+  id, which is all but the microtasks. [Callback ids](#callback-ids)
+- **Suspensions.** Wait for a result inside a fiber, or in the main script, where
+  the wait runs the loop. [Suspensions](#suspensions)
+- **Values per fiber.** `FiberLocal` keeps a trace id, a tenant or a log context
+  apart between concurrent tasks.
+  [Example in the reference](src/Core/Fiber/FiberLocal.php)
+- **Cancellation.** A source you cancel yourself, a timeout, or the first of
+  several tokens. An operation can ask, throw or subscribe.
+  [Cancellation](#cancellation)
+- **Errors.** An exception in a callback leaves `run()`, or goes to one handler
+  if you set it, and the loop goes on. [Errors](#errors)
+- **Metrics.** A decorator reports how many timers, streams and signals are
+  watched to a collector of `kariricode/async-primitives`. [Metrics](#metrics)
+- **Another backend.** The package has one adapter, on `stream_select()`. An
+  epoll or libuv backend is a class of yours that implements `LoopAdapter` over
+  the same timers, stream watcher and signal watcher.
+  [ADR-010](docs/adr/ADR-010-native-adapter-only.md)
+
 ## Requirements
 
 Requires PHP 8.4. Runtime dependencies: kariricode/contract,
@@ -51,18 +119,37 @@ composer require kariricode/eventloop
 
 ## Usage
 
+Save this file as `loop.php` in the root of a Composer project and run
+`php loop.php`. It needs no service or extension, and prints `started`, then a
+few times `heartbeat`, then `done`.
+
 ```php
+<?php
+
+declare(strict_types=1);
+
+require 'vendor/autoload.php';
+
 use KaririCode\EventLoop\LoopFactory;
 
 $loop = LoopFactory::create(); // one per process or worker, passed to what needs it
+$log = [];
 
-$loop->defer(static fn () => print "first, on the next tick\n");
-$loop->delay(0.5, static fn () => print "half a second later\n");
-
-$tick = $loop->repeat(0.2, static fn () => print "tick\n");
-$loop->delay(0.7, static fn () => $loop->cancel($tick));
+$loop->defer(static function () use (&$log): void {
+    $log[] = 'started'; // on the next tick
+});
+$heartbeat = $loop->repeat(0.1, static function () use (&$log): void {
+    $log[] = 'heartbeat';
+});
+$loop->delay(0.35, static function () use ($loop, $heartbeat, &$log): void {
+    $log[] = 'done';
+    $loop->cancel($heartbeat);
+});
 
 $loop->run(); // returns when no referenced callback is left, or after stop()
+
+echo implode("\n", $log), "\n";
+assert($log[0] === 'started' && $log[1] === 'heartbeat' && end($log) === 'done');
 ```
 
 There is no process-wide loop: static state outlives the request on
@@ -203,6 +290,8 @@ is registered through it (ADR-012).
 
 ## Limits
 
+- Callbacks run one at a time in one thread. One that blocks or never returns stops the loop: the package has no time limit for a callback.
+- While it waits, the loop wakes about every 50 ms, and a signal that arrives just before a wait is seen within that time ([ADR-006](docs/adr/ADR-006-signals-eintr-error-handler.md)).
 - The native adapter is built on `stream_select()`, which cannot watch a descriptor numbered `FD_SETSIZE` or above (1024 on most builds) ([ADR-010](docs/adr/ADR-010-native-adapter-only.md)).
 - Signals need ext-pcntl; a daemon that only waits for signals sleeps between ticks ([ADR-006](docs/adr/ADR-006-signals-eintr-error-handler.md)).
 - Cancellation is cooperative: callers must `dispose()` composites built on long-lived tokens ([ADR-004](docs/adr/ADR-004-cooperative-cancellation.md)).
@@ -244,7 +333,9 @@ sends it to `$handler` instead.
 
 ## Conformance
 
-This revision declares KaririCode Specification 4.8.1, ARFA 1.3 level 1 and ASVS 5.0 level 1 (`composer.json`, `extra.kariricode`). Its quality record, measured on the CI run of the revision, is [QD-V480-COMPLIANCE](docs/quality/QD-V480-COMPLIANCE.md); the records of earlier versions stay in [docs/quality](docs/quality).
+This revision declares KaririCode Specification 4.8.1, ARFA 1.3 level 1 and ASVS 5.0 level 1 (`composer.json`, `extra.kariricode`). Its quality record is [QD-V480-COMPLIANCE](docs/quality/QD-V480-COMPLIANCE.md).
+
+The records of earlier versions stay in [docs/quality](docs/quality).
 
 | Standard | Declared in `composer.json` |
 |---|---|
@@ -262,9 +353,14 @@ The 34 public types tagged `@api` are covered: within 6.x, a release does not re
 
 ## Development
 
+The tools come from
+[KaririCode Devkit](https://github.com/KaririCode-PHP/devkit) (`kcode`).
+Install once the release that [ci.yml](.github/workflows/ci.yml) pins by version
+and SHA-256, then run the commands below.
+
 ```bash
 composer install
-kcode init          # KaririCode Devkit 1.14.0: installs the pinned toolchain into .kcode/
+kcode init          # installs the toolchain pinned in devkit.php into .kcode/
 composer check      # style, PHPStan (max), Psalm (1), complexity, tests, mutation
 composer security   # composer audit (runtime and toolchain), secret scan
 ```
