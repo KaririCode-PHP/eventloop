@@ -178,7 +178,10 @@ $loop->cancel($reader);  // removed for good
 `cancel()`, `disable()` and `unreference()` ignore an unknown id — a delay
 or defer is unregistered before it runs, a stream callback when its stream
 is closed — while `enable()` and `reference()` throw
-`UnknownCallbackException` (2050).
+`UnknownCallbackException` (2050). A stream that is closed while its callback is
+disabled takes the callback with it at the next tick; until then `enable()`
+throws `InvalidStreamException` (2200). Catch both where you resume a reader
+whose connection may be gone.
 
 ## Streams
 
@@ -312,7 +315,9 @@ $metrics->snapshot()->gauges['eventloop.timer.active']; // 1
 The bridge writes the gauges `eventloop.timer.active`,
 `eventloop.stream.active` and `eventloop.signal.active` and the counters
 `eventloop.callback.registered` and `eventloop.run.started`, counting what
-is registered through it (ADR-012).
+is registered through it (ADR-012). A stream callback that the loop cancelled
+because its stream was closed stays in `eventloop.stream.active` until you
+`cancel()` it through the bridge.
 
 ## Limits
 

@@ -11,7 +11,7 @@ use KaririCode\EventLoop\Exception\InvalidStreamException;
  * one stream for reading or for writing, and several may watch the same
  * stream. dispatch() runs the callbacks of the streams stream_select()
  * reported ready; a stream closed while watched is left out of the next
- * select and reported by closedKeys(), so LoopDriver cancels its callbacks.
+ * select and reported by closedKeys().
  *
  * Preconditions: a stream is an open stream resource when it is added, and
  * one that the adapter driving this watcher can wait for

@@ -33,10 +33,10 @@ use KaririCode\EventLoop\Exception\RunWhileRunningException;
  * referenced, enabled callback is left or stop() is called. Without an
  * error handler a callback's exception leaves run(); microtasks queued
  * before it still run, and the next run() goes on with the callbacks that
- * were due. A watched stream that is closed has its callbacks
- * cancelled at the next tick. cancel(), disable() and unreference() ignore
- * an unknown id; enable() and reference() throw UnknownCallbackException
- * (2050) for one.
+ * were due. A stream that is closed has its callbacks cancelled at the
+ * next tick, the disabled ones too. cancel(), disable() and unreference()
+ * ignore an unknown id; enable() and reference() throw
+ * UnknownCallbackException (2050) for one.
  *
  * Thread-safety: one driver per process or worker, driven from one thread;
  * nothing makes it process-wide (KaririCode Specification 4.8.1 §12,
@@ -106,7 +106,7 @@ final class LoopDriver implements EventLoop
     /** @var array<string, float> Delay or interval of each timer callback */
     private array $seconds = [];
 
-    /** @var array<string, resource> Stream of each stream callback */
+    /** @var array<string, resource|closed-resource> Stream of each stream callback */
     private array $streamOf = [];
 
     /** @var array<string, int> Signal of each signal callback */
@@ -386,10 +386,13 @@ final class LoopDriver implements EventLoop
         };
     }
 
+    /** The disabled ones too: nothing else would ever remove them. */
     private function cancelClosedStreams(): void
     {
-        foreach ($this->streams->closedKeys() as $callbackId) {
-            $this->cancel($callbackId);
+        foreach ($this->streamOf as $callbackId => $stream) {
+            if (!\is_resource($stream)) {
+                $this->cancel($callbackId);
+            }
         }
     }
 

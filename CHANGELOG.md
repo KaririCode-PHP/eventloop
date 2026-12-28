@@ -36,6 +36,13 @@ follows [Semantic Versioning](https://semver.org/).
 - A cancelled timer lets go of its callback at once. It kept the callback, and
   what the callback used, until its time came: a server that gives each request
   a timeout of 30 s held the requests of the last 30 s, although all were done.
+- A stream callback that is disabled when its stream closes is cancelled at the
+  next tick, like an enabled one. It stayed registered for ever: a server that
+  disables the callback of a slow client kept each connection that closed
+  meanwhile in memory. After that tick `enable()` throws
+  `UnknownCallbackException` (2050) for it; before, as ever,
+  `InvalidStreamException` (2200). Catch both where you enable a callback whose
+  stream may be gone.
 
 ### Changed
 

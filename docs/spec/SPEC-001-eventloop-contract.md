@@ -59,8 +59,8 @@ The public API is every type and member not marked `@internal`.
 - `run()` MUST throw `RunWhileRunningException` 2004 when the loop is already
   running; it is not reentrant.
 - Each iteration of `run()` drains the microtasks, runs one adapter tick
-  (§9) with a wait of at most 50 ms, and cancels the callbacks of watched
-  streams that were closed. `run()` returns when no callback is both enabled
+  (§9) with a wait of at most 50 ms, and cancels the callbacks of streams that
+  were closed. `run()` returns when no callback is both enabled
   and referenced and no microtask is queued, or after `stop()`.
 - With nothing registered, `run()` MUST return without waiting.
 - Microtasks queued before `run()` returns MUST run before it returns.
@@ -107,12 +107,12 @@ The public API is every type and member not marked `@internal`.
   blocking. Both MUST refuse a value that is not an open stream resource
   with `InvalidStreamException` 2200 and leave nothing registered.
 - Several callbacks MAY watch one stream; each has its own id.
-- A watched stream that is closed has its callbacks cancelled at the end of
-  the tick in which the loop sees it closed. A callback is never called with
-  a closed stream.
+- A stream that is closed has its callbacks cancelled at the end of the tick in
+  which the loop sees it closed, the disabled ones too. A callback is never
+  called with a closed stream.
 - `enable()` of a stream callback whose stream was closed while it was
-  disabled MUST throw `InvalidStreamException` 2200; the callback stays
-  disabled.
+  disabled MUST throw `InvalidStreamException` 2200 until that tick, and
+  `UnknownCallbackException` 2050 after it.
 - Within one tick, readable callbacks run before writable ones.
 - The native adapter cannot watch a stream without a descriptor, nor one whose
   descriptor is numbered at or above FD_SETSIZE (1024 on most builds) — a

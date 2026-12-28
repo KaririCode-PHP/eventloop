@@ -182,8 +182,8 @@ interface EventLoop
     /**
      * Resume a disabled callback; a delay starts its full delay again.
      *
-     * @throws UnknownCallbackException for an id that is not registered (2050)
-     * @throws InvalidStreamException   for a stream callback whose stream was closed while disabled (2200)
+     * @throws UnknownCallbackException for an id that is not registered (2050), such as the one of a stream that was closed before the last tick
+     * @throws InvalidStreamException   for a stream callback whose stream was closed since then (2200)
      */
     public function enable(string $callbackId): void;
 

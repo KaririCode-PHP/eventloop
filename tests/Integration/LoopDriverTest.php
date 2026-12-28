@@ -398,6 +398,27 @@ final class LoopDriverTest extends TestCase
         $loop->cancel($id);
     }
 
+    #[Test]
+    public function aStreamClosedWhileItsCallbackIsDisabledIsForgotten(): void
+    {
+        $loop = new LoopDriver();
+        [$a] = $this->pair();
+        $connection = new \stdClass();
+        $held = \WeakReference::create($connection);
+        $id = $loop->onReadable($a, static fn(): \stdClass => $connection);
+        unset($connection);
+        $loop->disable($id); // the consumer is behind
+        $loop->run();
+        self::assertNotNull($held->get(), 'while the stream is open the callback can be enabled again');
+
+        fclose($a);
+        $loop->run();
+
+        self::assertNull($held->get(), 'nothing holds a connection that is gone');
+        $this->expectException(UnknownCallbackException::class);
+        $loop->enable($id);
+    }
+
     #[Group('fail-closed')]
     #[Test]
     public function aRefusedRegistrationLeavesNothingBehind(): void
