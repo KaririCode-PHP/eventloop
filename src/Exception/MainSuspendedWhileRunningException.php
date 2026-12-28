@@ -7,8 +7,8 @@ namespace KaririCode\EventLoop\Exception;
 use KaririCode\Exception\ConfigurationException;
 
 /**
- * A suspension in {main} asked to run the loop from inside a callback of
- * the running loop.
+ * A loop callback called suspend() directly, in the {main} or the fiber that
+ * runs the loop, so the loop would have stopped with the wait.
  *
  * One final class per failure (KaririCode Specification 4.8.1 §8.4,
  * ADR-013): a kariricode/contract Configuration failure, code 2002
@@ -59,6 +59,6 @@ final class MainSuspendedWhileRunningException extends ConfigurationException im
 
     public static function fromACallback(): self
     {
-        return new self('A suspension in {main} cannot run the loop from inside a loop callback; suspend from a fiber.');
+        return new self('A loop callback cannot suspend {main} or the fiber that runs the loop; start a fiber and suspend there.');
     }
 }

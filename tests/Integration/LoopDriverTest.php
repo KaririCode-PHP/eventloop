@@ -714,6 +714,70 @@ final class LoopDriverTest extends TestCase
         self::assertSame(2004, $caught);
     }
 
+    #[Group('fail-closed')]
+    #[Test]
+    public function afterStopACallbackCannotRunTheLoopEither(): void
+    {
+        $loop = new LoopDriver();
+        $codes = [];
+        $loop->defer(static function () use ($loop, &$codes): void {
+            $loop->stop();
+            self::assertTrue($loop->isRunning(), 'until run() returns');
+
+            foreach ([$loop->run(...), $loop->createSuspension()->suspend(...)] as $runsTheLoop) {
+                $codes[] = self::codeOfTheMisuse($runsTheLoop);
+            }
+        });
+
+        $loop->run();
+
+        self::assertSame([2004, 2002], $codes, 'run() has not returned yet');
+        self::assertFalse($loop->isRunning());
+    }
+
+    #[Group('fail-closed')]
+    #[Test]
+    public function aCallbackCannotParkTheFiberTheLoopRunsIn(): void
+    {
+        $loop = new LoopDriver();
+        $early = $loop->createSuspension(); // made before run()
+        $codes = [];
+        $others = 0;
+        $loop->defer(static function () use ($loop, $early, &$codes): void {
+            foreach ([$early, $loop->createSuspension()] as $suspension) {
+                $codes[] = self::codeOfTheMisuse($suspension->suspend(...));
+            }
+        });
+        $loop->delay(0.001, static function () use (&$others): void {
+            ++$others;
+        });
+
+        $fiber = new \Fiber($loop->run(...));
+        $fiber->start();
+
+        self::assertTrue($fiber->isTerminated(), 'the loop ran to its end');
+        self::assertSame([2002, 2002], $codes);
+        self::assertSame(1, $others);
+    }
+
+    #[Test]
+    public function aFiberThatRanTheLoopCanWaitOnItAfterwards(): void
+    {
+        $loop = new LoopDriver();
+        $got = [];
+        $fiber = new \Fiber(static function () use ($loop, &$got): void {
+            $loop->run();
+            $suspension = $loop->createSuspension();
+            $loop->delay(0.001, static fn() => $suspension->resume('approved'));
+            $got[] = $suspension->suspend();
+        });
+        $fiber->start();
+
+        $loop->run();
+
+        self::assertSame(['approved'], $got);
+    }
+
     #[Test]
     public function stopEndsRunAfterTheCurrentTick(): void
     {
@@ -745,6 +809,18 @@ final class LoopDriverTest extends TestCase
         $loop->cancel($timer);
         $loop->cancel($stream);
         self::assertSame([0, 0], [$loop->activeTimerCount, $loop->activeStreamCount]);
+    }
+
+    /** @param \Closure(): mixed $misuse */
+    private static function codeOfTheMisuse(\Closure $misuse): ?int
+    {
+        try {
+            $misuse();
+        } catch (LoopMisuseException $e) {
+            return $e->getCode();
+        }
+
+        return null;
     }
 
     private static function runUntilItFails(LoopDriver $loop): void

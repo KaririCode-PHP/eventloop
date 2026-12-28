@@ -56,7 +56,7 @@ final class ExceptionCatalogueTest extends TestCase
     {
         yield 'resumed twice' => [static fn() => SuspensionResumedTwiceException::resumed(), EventLoopCode::SuspensionResumedTwice, Configuration::class, 'The suspension was already resumed.'];
         yield 'reused' => [static fn() => SuspensionReusedException::suspendedAgain(), EventLoopCode::SuspensionReused, Configuration::class, 'The suspension is already suspended or was used before; create one per wait.'];
-        yield 'main inside loop' => [static fn() => MainSuspendedWhileRunningException::fromACallback(), EventLoopCode::MainSuspendedWhileRunning, Configuration::class, 'A suspension in {main} cannot run the loop from inside a loop callback; suspend from a fiber.'];
+        yield 'main inside loop' => [static fn() => MainSuspendedWhileRunningException::fromACallback(), EventLoopCode::MainSuspendedWhileRunning, Configuration::class, 'A loop callback cannot suspend {main} or the fiber that runs the loop; start a fiber and suspend there.'];
         yield 'loop ended' => [static fn() => LoopEndedWhileSuspendedException::beforeResume(), EventLoopCode::LoopEndedWhileSuspended, Configuration::class, 'The loop stopped, out of work or by stop(), before the suspension in {main} was resumed.'];
         yield 'reentrant run' => [static fn() => RunWhileRunningException::notReentrant(), EventLoopCode::RunWhileRunning, Configuration::class, 'run() was called while the loop is running; it is not reentrant.'];
         yield 'delay' => [static fn() => InvalidDelayException::notFiniteOrNegative(), EventLoopCode::InvalidDelay, Configuration::class, 'A timer delay or interval must be a finite number of seconds, 0 or more.'];

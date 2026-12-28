@@ -7,7 +7,8 @@ namespace KaririCode\EventLoop\Exception;
 use KaririCode\Exception\ConfigurationException;
 
 /**
- * run() called while the loop runs; the loop is not reentrant.
+ * run() called before the running one has returned, also after stop(); the
+ * loop is not reentrant.
  *
  * One final class per failure (KaririCode Specification 4.8.1 §8.4,
  * ADR-013): a kariricode/contract Configuration failure, code 2004

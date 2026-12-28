@@ -25,7 +25,10 @@ use KaririCode\EventLoop\Exception\UnsupportedSignalException;
  * come from the registering call. A one-shot callback (delay, defer) is
  * unregistered before it runs, and a stream callback when its stream is
  * closed, so cancel(), disable() and unreference() ignore an unknown id;
- * enable() and reference() throw UnknownCallbackException for one. run() is not reentrant: calling it from a callback throws; it
+ * enable() and reference() throw UnknownCallbackException for one. run() is
+ * not reentrant: a callback that calls it gets LoopMisuseException, also after
+ * stop(), until run() has returned; and a callback that waits suspends a fiber
+ * of its own, not the {main} or the fiber that runs the loop. run()
  * returns once no referenced, enabled callback is left or stop() is called.
  * Without an error handler, a callback's exception leaves run(). Nothing else
  * is lost by it: the next run() goes on with the callbacks that were due, and
@@ -84,6 +87,7 @@ interface EventLoop
 
     public function stop(): void;
 
+    /** Whether run() was called and has not returned yet, also after stop(). */
     public function isRunning(): bool;
 
     // ── Timers ───────────────────────────────────────────────────────────
@@ -199,7 +203,11 @@ interface EventLoop
 
     // ── Fibers ───────────────────────────────────────────────────────────
 
-    /** @return Suspension<mixed> */
+    /**
+     * A wait for one result. A callback suspends it in a fiber of its own.
+     *
+     * @return Suspension<mixed>
+     */
     public function createSuspension(): Suspension;
 
     // ── Errors ───────────────────────────────────────────────────────────

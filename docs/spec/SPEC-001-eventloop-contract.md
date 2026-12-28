@@ -57,7 +57,8 @@ The public API is every type and member not marked `@internal`.
 ## 3. Lifecycle
 
 - `run()` MUST throw `RunWhileRunningException` 2004 when the loop is already
-  running; it is not reentrant.
+  running; it is not reentrant. After `stop()` the loop is running until `run()`
+  has returned.
 - Each iteration of `run()` drains the microtasks, runs one adapter tick
   (§9) with a wait of at most 50 ms, and cancels the callbacks of streams that
   were closed. `run()` returns when no callback is both enabled
@@ -206,7 +207,7 @@ or throws at once.
 |---|---|
 | `resume()` or `throw()` on a settled suspension | 2000 |
 | `suspend()` on a suspension that is suspended or was used | 2001 |
-| `suspend()` in {main} from inside a loop callback | 2002 |
+| `suspend()` called directly by a loop callback, in {main} or in the fiber that runs the loop | 2002 |
 | the loop stops before a {main} suspension is settled | 2003 |
 
 ### 10.4 FiberLocal

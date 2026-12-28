@@ -43,6 +43,22 @@ follows [Semantic Versioning](https://semver.org/).
   `UnknownCallbackException` (2050) for it; before, as ever,
   `InvalidStreamException` (2200). Catch both where you enable a callback whose
   stream may be gone.
+- After `stop()`, a callback could start the loop again, with `run()` or with a
+  suspension in {main}, before the first `run()` had returned; with a repeat as
+  the only work the loop then never ended and used a whole core. Both are refused
+  as they are before `stop()`: `RunWhileRunningException` (2004) and
+  `MainSuspendedWhileRunningException` (2002). `isRunning()` is true until `run()`
+  has returned; it was false right after `stop()`.
+- When `run()` itself was called in a fiber, a callback that called `suspend()`
+  directly parked the loop, and nothing ran any more. It is refused with
+  `MainSuspendedWhileRunningException` (2002): start a fiber in the callback and
+  suspend there.
+
+### Added
+
+- `Suspension` takes an optional fourth argument, `$loopRunsHere`. An `EventLoop`
+  of your own that passes it gets the refusal of a callback that would park the
+  fiber the loop runs in.
 
 ### Changed
 

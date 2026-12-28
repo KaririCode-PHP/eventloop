@@ -263,9 +263,10 @@ $loop->run();
 ```
 
 A suspension is single-use; one settled before `suspend()` returns at
-once. Code inside a loop callback suspends from a fiber: a suspension in
-{main} cannot run the loop from inside it (2002), and one the loop can no
-longer resume throws instead of returning null (2003).
+once. Code inside a loop callback starts a fiber and suspends there: a callback
+that calls `suspend()` directly would stop the loop it waits for, so it is
+refused (2002). A suspension the loop can no longer resume throws instead of
+returning null (2003).
 
 ## Cancellation
 
@@ -342,9 +343,9 @@ of the block: a timeout is caught as a cancellation.
 |---|---|---|---|
 | 2000 | `SuspensionResumedTwiceException` (Configuration) | `resumed` | a suspension is resumed twice |
 | 2001 | `SuspensionReusedException` (Configuration) | `suspendedAgain` | a suspension is suspended again or reused |
-| 2002 | `MainSuspendedWhileRunningException` (Configuration) | `fromACallback` | `suspend()` in {main} from inside a loop callback |
+| 2002 | `MainSuspendedWhileRunningException` (Configuration) | `fromACallback` | a loop callback calls `suspend()` directly, not in a fiber of its own |
 | 2003 | `LoopEndedWhileSuspendedException` (Configuration) | `beforeResume` | the loop stopped before a {main} suspension was resumed |
-| 2004 | `RunWhileRunningException` (Configuration) | `notReentrant` | `run()` while the loop runs |
+| 2004 | `RunWhileRunningException` (Configuration) | `notReentrant` | `run()` before the running one has returned, also after `stop()` |
 | 2050 | `UnknownCallbackException` (NotFound) | `notRegistered` | `enable()` or `reference()` with an unknown id; the id is `$callbackId` |
 | 2100 | `InvalidDelayException` (Configuration) | `notFiniteOrNegative` | a negative, infinite or NAN time |
 | 2200 | `InvalidStreamException` (Configuration) | `notAnOpenStream`, `notSelectable` | not an open stream, or one that `stream_select()` cannot watch |
