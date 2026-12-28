@@ -85,6 +85,7 @@ interface EventLoop
      */
     public function run(): void;
 
+    /** End run() after the current tick, which no longer waits: what is due in it still runs. */
     public function stop(): void;
 
     /** Whether run() was called and has not returned yet, also after stop(). */

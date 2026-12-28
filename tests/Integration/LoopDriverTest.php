@@ -17,6 +17,7 @@ use KaririCode\EventLoop\Exception\UnsupportedSignalException;
 use KaririCode\EventLoop\LoopDriver;
 use KaririCode\EventLoop\LoopFactory;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RequiresFunction;
 use PHPUnit\Framework\Attributes\Test;
@@ -776,6 +777,33 @@ final class LoopDriverTest extends TestCase
         $loop->run();
 
         self::assertSame(['approved'], $got);
+    }
+
+    /** @return iterable<string, array{\Closure(LoopDriver, \Closure(): void): mixed}> */
+    public static function waysToResumeMain(): iterable
+    {
+        yield 'from a deferred callback' => [static fn(LoopDriver $loop, \Closure $resume): string => $loop->defer($resume)];
+        yield 'from a timer' => [static fn(LoopDriver $loop, \Closure $resume): string => $loop->delay(0.0, $resume)];
+        yield 'from a microtask' => [static fn(LoopDriver $loop, \Closure $resume) => $loop->queue($resume)];
+    }
+
+    /** @param \Closure(LoopDriver, \Closure(): void): mixed $register */
+    #[DataProvider('waysToResumeMain')]
+    #[Test]
+    public function mainGoesOnAsSoonAsItIsResumed(\Closure $register): void
+    {
+        $loop = new LoopDriver();
+        [$a] = $this->pair();
+        $loop->onReadable($a, static fn(): null => null); // something else to wait for
+        $started = hrtime(true);
+
+        for ($waits = 0; $waits < 10; ++$waits) {
+            $suspension = $loop->createSuspension();
+            $register($loop, static fn() => $suspension->resume());
+            $suspension->suspend();
+        }
+
+        self::assertLessThan(0.25, (hrtime(true) - $started) / 1e9, 'without the 50 ms wait of a tick each time');
     }
 
     #[Test]

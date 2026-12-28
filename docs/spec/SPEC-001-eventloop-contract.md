@@ -66,7 +66,8 @@ The public API is every type and member not marked `@internal`.
 - With nothing registered, `run()` MUST return without waiting.
 - Microtasks queued before `run()` returns MUST run before it returns.
 - `stop()` ends `run()` once the current tick is over; the rest of that tick
-  still runs. Called when the loop is not running, it does nothing.
+  still runs, but MUST NOT wait any more. Called when the loop is not running, it
+  does nothing.
 - `isRunning()` is true from the start of `run()` until it returns.
 
 ## 4. Timers

@@ -158,7 +158,7 @@ final class LoopDriver implements EventLoop
         try {
             do {
                 $this->drainMicrotasks();
-                $this->adapter->tick(self::TICK_TIMEOUT);
+                $this->adapter->tick($this->stopped ? 0.0 : self::TICK_TIMEOUT); // a microtask may have called stop()
                 $this->cancelClosedStreams();
                 // An unreferenced or disabled callback keeps the adapter busy, not the loop alive
             } while (!$this->stopped && ($this->registry->hasActiveWork() || !$this->microtasks->isEmpty()));
@@ -173,7 +173,10 @@ final class LoopDriver implements EventLoop
     #[\Override]
     public function stop(): void
     {
-        $this->stopped = $this->running;
+        if ($this->running && !$this->stopped) {
+            $this->stopped = true;
+            $this->adapter->enqueueTick(static fn(): null => null); // queued work ends the wait of the current tick
+        }
     }
 
     #[\Override]

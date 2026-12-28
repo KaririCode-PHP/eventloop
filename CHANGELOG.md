@@ -49,6 +49,9 @@ follows [Semantic Versioning](https://semver.org/).
   as they are before `stop()`: `RunWhileRunningException` (2004) and
   `MainSuspendedWhileRunningException` (2002). `isRunning()` is true until `run()`
   has returned; it was false right after `stop()`.
+- `stop()` ends the wait of the current tick. When another timer or stream was
+  registered, a suspension in {main} came back up to 50 ms after it had been
+  resumed, each time.
 - When `run()` itself was called in a fiber, a callback that called `suspend()`
   directly parked the loop, and nothing ran any more. It is refused with
   `MainSuspendedWhileRunningException` (2002): start a fiber in the callback and
