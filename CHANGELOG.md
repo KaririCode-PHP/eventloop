@@ -50,12 +50,16 @@ follows [Semantic Versioning](https://semver.org/).
   the only work the loop then never ended and used a whole core. Both are refused
   as they are before `stop()`: `RunWhileRunningException` (2004) and
   `MainSuspendedWhileRunningException` (2002). `isRunning()` is true until `run()`
-  has returned; it was false right after `stop()`.
+  has returned; it was false right after `stop()`, so code that asks it to learn of
+  a `stop()` needs a flag of its own.
 - `stop()` ends the wait of the current tick. When another timer or stream was
   registered, a suspension in {main} came back up to 50 ms after it had been
-  resumed, each time.
+  resumed, each time. A program that calls `run()` over and over, with a `stop()`
+  in each turn, and rested in that wait now has to wait by itself; otherwise it
+  uses a whole core.
 - When `run()` itself was called in a fiber, a callback that called `suspend()`
-  directly parked the loop, and nothing ran any more. It is refused with
+  directly parked the loop, and none of its callbacks ran until something outside
+  the loop resumed that suspension. It is refused with
   `MainSuspendedWhileRunningException` (2002): start a fiber in the callback and
   suspend there.
 

@@ -201,9 +201,12 @@ $loop->run();
 Several callbacks may watch one stream.
 
 `stream_select()` cannot watch a stream without a descriptor, such as
-`php://memory`, nor a descriptor numbered `FD_SETSIZE` or above, which is 1024 on
-most builds ([ADR-010](docs/adr/ADR-010-native-adapter-only.md)). The loop refuses
-such a stream with `InvalidStreamException` (2200) and goes on with the others.
+`php://memory`, a stream with a filter (`stream_filter_append()`), nor a descriptor
+numbered `FD_SETSIZE` or above, which is 1024 on most builds
+([ADR-010](docs/adr/ADR-010-native-adapter-only.md)). The loop refuses such a stream
+with `InvalidStreamException` (2200) when you register it, and goes on with the
+others. Do not add a filter to a stream that is already watched: its callbacks would
+not run any more.
 A server that takes connections from outside closes the one that was refused:
 
 ```php
@@ -327,6 +330,7 @@ because its stream was closed stays in `eventloop.stream.active` until you
 - One process serves at most about a thousand connections: the native adapter is built on `stream_select()`, which cannot watch a descriptor numbered `FD_SETSIZE` or above (1024 on most builds). The loop refuses the stream beyond it (2200), and you close that connection ([Streams](#streams), [ADR-010](docs/adr/ADR-010-native-adapter-only.md)).
 - Signals need ext-pcntl; a daemon that only waits for signals sleeps between ticks ([ADR-006](docs/adr/ADR-006-signals-eintr-error-handler.md)).
 - Cancellation is cooperative: callers must `dispose()` composites built on long-lived tokens ([ADR-004](docs/adr/ADR-004-cooperative-cancellation.md)).
+- A cancelled timer lets go of its callback at once, but about 300 bytes stay until its time would have come. A process that sets and cancels many long timeouts keeps them for each one.
 - The value that `FiberLocal` has outside fibers stays until `clear()`: a worker that handles one request after the other there must call it between them, or the next request reads the value of the last one.
 - ReactPHP code needs an adapter of its own; Revolt code keeps its method names but not its callback signatures ([ADR-011](docs/adr/ADR-011-one-name-per-operation.md)).
 

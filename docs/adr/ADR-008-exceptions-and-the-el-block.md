@@ -33,12 +33,12 @@ messages.
   |---|---|---|---|
   | 2000 | `SuspensionResumedTwice` | `LoopMisuseException` (Configuration) | `resume()` or `throw()` on a settled suspension |
   | 2001 | `SuspensionReused` | `LoopMisuseException` (Configuration) | `suspend()` on a suspension that is suspended or was used |
-  | 2002 | `MainSuspendedWhileRunning` | `LoopMisuseException` (Configuration) | `suspend()` in {main} from inside a loop callback |
+  | 2002 | `MainSuspendedWhileRunning` | `LoopMisuseException` (Configuration) | `suspend()` called directly by a loop callback, in {main} or in the fiber that runs the loop |
   | 2003 | `LoopEndedWhileSuspended` | `LoopMisuseException` (Configuration) | `suspend()` in {main} when the loop stops first |
   | 2004 | `RunWhileRunning` | `LoopMisuseException` (Configuration) | `run()` from a callback |
   | 2050 | `UnknownCallback` | `UnknownCallbackException` (NotFound) | `enable()` or `reference()` with an id that is not registered |
   | 2100 | `InvalidDelay` | `LoopMisuseException` (Configuration) | `delay()`, `repeat()`: a negative, infinite or NAN time |
-  | 2200 | `InvalidStream` | `InvalidStreamException` (Configuration) | `onReadable()`, `onWritable()`, `enable()`: not an open stream |
+  | 2200 | `InvalidStream` | `InvalidStreamException` (Configuration) | `onReadable()`, `onWritable()`, `enable()`: not an open stream, or one that `stream_select()` cannot watch; `run()`: a wait that failed without a signal |
   | 2300 | `SignalsUnavailable` | `UnsupportedSignalException` (Configuration) | `onSignal()` without ext-pcntl |
   | 2301 | `SignalNotCatchable` | `UnsupportedSignalException` (Configuration) | `onSignal()` with SIGKILL, SIGSTOP or an out-of-range number |
   | 2400 | `Cancelled` | `CancelledException` (Runtime) | `CancellationSource::cancel()` |

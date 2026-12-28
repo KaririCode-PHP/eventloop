@@ -1,7 +1,7 @@
 # SPEC-001 — Event Loop Contract
 
-**Version:** 4.2.0
-**Date:** 2026-11-27
+**Version:** 6.x
+**Date:** 2026-12-28
 **Status:** Normative
 **Implements:** ARFA 1.3 P4 (Protocol Agnosticism); ADR-001 to ADR-004,
 ADR-006 to ADR-008, ADR-010 to ADR-013
