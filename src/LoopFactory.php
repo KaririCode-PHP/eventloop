@@ -18,11 +18,18 @@ namespace KaririCode\EventLoop;
  *
  * Example:
  *
- *     use KaririCode\EventLoop\LoopFactory;
+ * ```php
+ * use KaririCode\EventLoop\LoopFactory;
  *
- *     $loop = LoopFactory::create();
- *     $loop->delay(0.1, static fn () => print "ready\n");
- *     $loop->run();
+ * $loop = LoopFactory::create();
+ * $ready = false;
+ * $loop->defer(static function () use (&$ready): void {
+ *     $ready = true;
+ * });
+ * $loop->run();
+ *
+ * assert($ready);
+ * ```
  *
  * References: ADR-007 (No Process-Wide Loop); ADR-010 (The Native Adapter
  * Only).

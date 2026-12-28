@@ -26,7 +26,19 @@ use KaririCode\Exception\ConfigurationException;
  *
  * Example:
  *
- *     $loop->onSignal(SIGKILL, $handler);   // SignalNotCatchableException 2301
+ * ```php
+ * use KaririCode\EventLoop\Exception\SignalNotCatchableException;
+ * use KaririCode\EventLoop\LoopDriver;
+ *
+ * $loop = new LoopDriver();
+ * try {
+ *     $loop->onSignal(SIGKILL, static fn () => null);
+ * } catch (SignalNotCatchableException $e) {
+ *     $refused = $e->signal;
+ * }
+ * assert(isset($refused));
+ * assert($refused === SIGKILL);
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4, E-047, E-073, E-074;
  * ADR-006 (Signals, EINTR and the Error Handler); ADR-008, ADR-013.

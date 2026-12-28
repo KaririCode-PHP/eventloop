@@ -6,13 +6,14 @@
 composer install     # from composer.lock: kariricode/contract, kariricode/exception, kariricode/async-primitives, psr/clock
 kcode init           # install the toolchain pinned in devkit.php into .kcode/
 composer check       # cs-check, phpstan (max), psalm (1), complexity, the suites, mutation
-composer security    # audit of the runtime and the toolchain, secret scan
+composer security    # audit of the runtime and the toolchain, secret scan, fail-closed tests
+kcode test --group=fail-closed # only the tests that inject a fault or an invalid value and expect a refusal
 composer sbom        # CycloneDX 1.5 SBOM
 ```
 
-[KaririCode Devkit](https://github.com/KaririCode-PHP/devkit) (`kcode`) installs the tools and runs this repository's configs (ADR-009). Install 1.9.0 and check it against its published SHA-256. Mutation testing needs pcov or Xdebug; the signal tests need ext-pcntl and ext-posix, and are skipped without them.
+[KaririCode Devkit](https://github.com/KaririCode-PHP/devkit) (`kcode`) installs the tools and runs this repository's configs (ADR-009). Install once the release that `.github/workflows/ci.yml` pins by version and SHA-256. Mutation testing needs pcov or Xdebug; the signal tests need ext-pcntl and ext-posix, and are skipped without them.
 
-## Code rules (KaririCode Specification 4.8.1)
+## Code rules (KaririCode Specification 4.11.0)
 
 - **Files.** `declare(strict_types=1)`, one type per file, PSR-4, PER Coding Style.
 - **Type docblocks.** Each states the domain role, its preconditions, thread-safety and side effects, a usage example, references and an `@see` link (§17). The conformance suite checks the markers, that every example parses, and that a type an ADR discusses cites it.

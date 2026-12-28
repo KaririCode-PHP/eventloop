@@ -12,7 +12,9 @@ namespace KaririCode\EventLoop\Core\Fiber;
  *
  * Preconditions: the initializer, when given, runs on a fiber's first
  * current() and must not throw; a fiber's value lives as long as the fiber
- * (a WeakMap keeps it).
+ * (a WeakMap keeps it). The value of {main} lives as long as the instance: a
+ * worker that handles one request after the other outside a fiber calls
+ * clear() between them.
  *
  * Thread-safety: share one instance freely: isolation is per fiber, not per
  * instance.
@@ -22,10 +24,18 @@ namespace KaririCode\EventLoop\Core\Fiber;
  *
  * Example:
  *
- *     use KaririCode\EventLoop\Core\Fiber\FiberLocal;
+ * ```php
+ * use KaririCode\EventLoop\Core\Fiber\FiberLocal;
  *
- *     $traceId = new FiberLocal(static fn (): string => bin2hex(random_bytes(8)));
- *     (new \Fiber(static fn () => $logger->info('handled', ['trace' => $traceId->current()])))->start();
+ * $tenant = new FiberLocal(static fn (): string => 'public');
+ * $tenant->assign('acme');
+ * $seen = null;
+ * (new Fiber(static function () use ($tenant, &$seen): void {
+ *     $seen = $tenant->current();   // a fiber has its own value
+ * }))->start();
+ *
+ * assert($seen === 'public' && $tenant->current() === 'acme');
+ * ```
  *
  * References: ADR-003 (Fiber-Based Suspension API); PHP manual, WeakMap.
  *

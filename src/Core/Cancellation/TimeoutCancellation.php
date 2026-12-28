@@ -24,14 +24,18 @@ use KaririCode\EventLoop\Exception\OperationTimedOutException;
  *
  * Example:
  *
- *     use KaririCode\EventLoop\Core\Cancellation\TimeoutCancellation;
+ * ```php
+ * use KaririCode\EventLoop\Core\Cancellation\TimeoutCancellation;
+ * use KaririCode\EventLoop\LoopDriver;
  *
- *     $timeout = new TimeoutCancellation($loop, 5.0);
- *     try {
- *         $response = $client->request($timeout->token); // CancelledException after 5 s
- *     } finally {
- *         $timeout->dispose();
- *     }
+ * $loop = new LoopDriver();
+ * $timeout = new TimeoutCancellation($loop, 0.01);
+ * $loop->delay(0.03, static fn () => null);   // the work; the timeout alone does not keep run() alive
+ * $loop->run();
+ *
+ * assert($timeout->token->isCancelled());
+ * $timeout->dispose();
+ * ```
  *
  * References: ADR-004 (Cooperative Cancellation System); ADR-008
  * (Exceptions and the EL Code Block).

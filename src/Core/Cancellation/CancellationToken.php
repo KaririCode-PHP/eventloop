@@ -24,12 +24,22 @@ use KaririCode\EventLoop\Exception\CancelledException;
  *
  * Example:
  *
- *     use KaririCode\EventLoop\Core\Cancellation\CancellationSource;
+ * ```php
+ * use KaririCode\EventLoop\Core\Cancellation\CancellationSource;
  *
- *     $source = new CancellationSource();
- *     $subscription = $source->token->onCancel(static fn () => $connection->close());
- *     // ... the operation finished first:
- *     $source->token->unsubscribe($subscription);
+ * $source = new CancellationSource();
+ * $closed = [];
+ * $source->token->onCancel(static function () use (&$closed): void {
+ *     $closed[] = 'connection';
+ * });
+ * $done = $source->token->onCancel(static function () use (&$closed): void {
+ *     $closed[] = 'upload';
+ * });
+ * $source->token->unsubscribe($done);   // the upload finished first
+ * $source->cancel('shutting down');
+ *
+ * assert($closed === ['connection']);
+ * ```
  *
  * References: ADR-004 (Cooperative Cancellation System); Microsoft,
  * "Cancellation in Managed Threads".

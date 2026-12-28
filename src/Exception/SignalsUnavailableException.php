@@ -26,7 +26,15 @@ use KaririCode\Exception\ConfigurationException;
  *
  * Example:
  *
- *     $loop->onSignal(SIGINT, $handler);   // without ext-pcntl: SignalsUnavailableException 2300
+ * ```php
+ * use KaririCode\EventLoop\Exception\EventLoopCode;
+ * use KaririCode\EventLoop\Exception\SignalsUnavailableException;
+ *
+ * // what onSignal() raises where ext-pcntl is not loaded
+ * $error = SignalsUnavailableException::noPcntl();
+ *
+ * assert($error->errorCode === EventLoopCode::SignalsUnavailable);
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4, E-047, E-073, E-074;
  * ADR-006 (Signals, EINTR and the Error Handler); ADR-008, ADR-013.

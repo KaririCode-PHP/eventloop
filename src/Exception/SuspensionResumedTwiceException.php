@@ -26,8 +26,22 @@ use KaririCode\Exception\ConfigurationException;
  *
  * Example:
  *
- *     $suspension->resume(1);
- *     $suspension->resume(2);   // SuspensionResumedTwiceException 2000
+ * ```php
+ * use KaririCode\EventLoop\Exception\EventLoopCode;
+ * use KaririCode\EventLoop\Exception\SuspensionResumedTwiceException;
+ * use KaririCode\EventLoop\LoopDriver;
+ *
+ * $loop = new LoopDriver();
+ * $suspension = $loop->createSuspension();
+ * $suspension->resume(1);
+ * try {
+ *     $suspension->resume(2);
+ * } catch (SuspensionResumedTwiceException $e) {
+ *     $refused = $e->errorCode;
+ * }
+ * assert(isset($refused));
+ * assert($refused === EventLoopCode::SuspensionResumedTwice);
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4, E-047, E-073, E-074;
  * ADR-003 (Fiber-Based Suspension API); ADR-008, ADR-013.

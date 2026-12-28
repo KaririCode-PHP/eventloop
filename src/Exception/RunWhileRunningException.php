@@ -7,7 +7,8 @@ namespace KaririCode\EventLoop\Exception;
 use KaririCode\Exception\ConfigurationException;
 
 /**
- * run() called while the loop runs; the loop is not reentrant.
+ * run() called before the running one has returned, also after stop(); the
+ * loop is not reentrant.
  *
  * One final class per failure (KaririCode Specification 4.8.1 §8.4,
  * ADR-013): a kariricode/contract Configuration failure, code 2004
@@ -26,8 +27,21 @@ use KaririCode\Exception\ConfigurationException;
  *
  * Example:
  *
- *     $loop->defer(static fn () => $loop->run());
- *     $loop->run();   // RunWhileRunningException 2004
+ * ```php
+ * use KaririCode\EventLoop\Exception\EventLoopCode;
+ * use KaririCode\EventLoop\Exception\RunWhileRunningException;
+ * use KaririCode\EventLoop\LoopDriver;
+ *
+ * $loop = new LoopDriver();
+ * $loop->defer(static fn () => $loop->run());
+ * try {
+ *     $loop->run();
+ * } catch (RunWhileRunningException $e) {
+ *     $refused = $e->errorCode;
+ * }
+ * assert(isset($refused));
+ * assert($refused === EventLoopCode::RunWhileRunning);
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4, E-047, E-073, E-074;
  * ADR-001 (Composition Architecture); ADR-008, ADR-013.

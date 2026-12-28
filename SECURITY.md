@@ -28,6 +28,24 @@ Report it privately through GitHub's
 or by e-mail to [security@kariricode.org](mailto:security@kariricode.org). Please do not open a public
 issue.
 
+## Risk-based remediation targets
+
+For supported releases, a confirmed vulnerability in this package, in a runtime
+dependency or in the tools that build a release is corrected within these
+calendar days, counted from the day its severity is confirmed (ASVS 5.0 V15.1.1):
+
+| Priority | Remediation target |
+|---|---|
+| Critical or actively exploited | Immediate triage; within 7 days |
+| High | Within 30 days |
+| Medium | Within 90 days |
+| Low | Within 180 days |
+
+They are targets, not guarantees. Specification §24.6 applies as well: a report is
+acknowledged within 7 days and triaged within 14, in private, and disclosure is
+coordinated. A stricter deadline of another policy comes first. An exception
+records its reason, the mitigation, an owner and an expiry date.
+
 ## Threat model
 
 The loop runs inside the application's own process and calls the
@@ -37,16 +55,17 @@ read from a stream is never interpreted by the loop; the callback reads it.
 
 | Threat | Defence |
 |---|---|
-| A process ended by a signal handler that cannot exist | SIGKILL, SIGSTOP and out-of-range numbers are refused before PHP would end the process (2301) |
+| A process ended by a signal handler that cannot exist | SIGKILL, SIGSTOP and out-of-range numbers are refused before PHP would end the process (2301); without ext-pcntl every signal is refused (2300) |
 | Reentrancy: a signal callback running in the middle of another callback, on half-updated state | the pcntl handler only records the signal; callbacks run on the loop, between callbacks, and asynchronous signals are never turned on (ADR-006) |
 | Another component's signal handling broken by the loop | the handler that was installed before is put back when the last callback for a signal goes; a loop that watches no signal never dispatches the process's signals |
-| A loop that never ends, or spins a core: a callback that cannot fire, a closed stream, a self-deferring callback, signals with nothing else to wait for | refused registrations leave nothing behind; closed streams have their callbacks cancelled; deferred callbacks deferred by deferred callbacks wait for the next tick; with only signals watched a tick sleeps |
-| Unbounded timers from untrusted times | negative, infinite and NAN times are refused (2100) |
+| A loop that never ends, or spins a core: a callback that cannot fire, a closed stream, a self-deferring callback, a callback that throws, a callback that runs or suspends the loop itself, signals with nothing else to wait for | refused registrations leave nothing behind; closed streams have their callbacks cancelled; deferred callbacks deferred by deferred callbacks wait for the next tick; an exception that leaves `run()` loses no other callback, so the next `run()` goes on with them and returns when none is left; until `run()` has returned, a callback that calls it, or that suspends outside a fiber of its own, is refused (2004, 2002); with only signals watched a tick sleeps |
+| One connection too many stops all of them: a descriptor numbered FD_SETSIZE or above makes `stream_select()` fail for every stream | the stream is refused when it is registered (2200) and the others are still served; a select that fails later without a signal ends `run()` with the same exception instead of spinning |
+| Unbounded timers from untrusted times | negative, infinite and NAN times are refused (2100); a finite one, however large, does not hold back the other timers |
 | A stale waiter resumed with another request's value | a suspension is single-use: resuming it twice or suspending it again throws (2000, 2001) |
 | Listener leaks on long-lived cancellation tokens | `onCancel()` returns a subscription id, and `CompositeCancellation::dispose()` unsubscribes from its sources |
-| Errors hidden by suppression | no `@`: the select's warning goes to a handler scoped to that one call |
-| Log injection through exception messages | messages are fixed text; a callback id or cancellation reason goes through `quote()`, which escapes control characters (ADR-008) |
-| State shared across requests on persistent runtimes | no static state and no process-wide loop (ADR-007) |
+| Errors hidden by suppression | no `@`: a handler scoped to that one call discards the warnings of `stream_select()`, and a wait that failed for another reason than a signal is thrown (2200) |
+| Log injection through exception messages | messages are fixed text; a callback id or cancellation reason is typed data on the exception, never text of its message (ADR-013) |
+| State shared across requests on persistent runtimes | no static state and no process-wide loop (ADR-007); a `FiberLocal` value assigned outside a fiber stays until `clear()`, which a worker calls between requests |
 
 Out of scope, by design:
 
@@ -54,13 +73,14 @@ Out of scope, by design:
   and a callback that blocks or never returns stalls the loop.
 - Protection against a callback that consumes a stream another callback
   also watches; that is the application's protocol.
-- Descriptors numbered FD_SETSIZE or above, which `stream_select()` cannot
-  watch (ADR-010).
+- Serving more connections than `stream_select()` can watch: a descriptor
+  numbered FD_SETSIZE or above (1024 on most builds) is refused (2200), and the
+  application closes that connection (ADR-010).
 - Secrets: the loop stores no credentials and reads no data.
 
 ## ASVS 5.0 requirement map
 
-The target is level 1; level 2 rows are listed where the package already
+The package declares level 1; level 2 rows are listed where the package already
 helps. ASVS verifies applications, so each row names what the package does
 and what stays with the application; the threat model above gives the
 reasoning. Requirement texts:
@@ -68,11 +88,15 @@ reasoning. Requirement texts:
 
 | Requirement | Level | What the package does | Left to the application | Evidence |
 |---|---|---|---|---|
-| V2.2.1 input validation | 1 | negative, infinite and NAN times are refused (2100); SIGKILL, SIGSTOP and out-of-range signal numbers are refused before PHP would end the process (2301); a refused registration leaves nothing behind | — | `testADelayMustBeAFiniteNumberOfSecondsZeroOrMore`, `testATimeoutMustBeAValidDelay`, `testUncatchableSignalsAreRefusedBeforePhpEndsTheProcess`, `testARefusedRegistrationLeavesNothingBehind` |
-| V15.2.2 resource-demanding functionality | 2 | the loop never spins: a tick waits for the next timer but not past it, and with only signals watched it sleeps; closed streams have their callbacks cancelled; `CompositeCancellation::dispose()` unsubscribes from its sources | keep callbacks from blocking: one blocked callback stalls the loop | `testOnlySignalsWatchedMeansWaitingNotSpinning`, `testATickWaitsForTheNextTimerButNotPastIt`, `testAClosedStreamCannotBeEnabledAgain`, `testADisposedCompositeLeavesItsSourcesAlone` |
-| V16.4.1 log injection | 2 | messages are fixed text; a callback id or cancellation reason goes through `quote()`, which escapes control characters (ADR-008) | — | `quotedValuesCannotBreakTheLogLine` |
-| V16.5.3 fail securely | 2 | a suspension is single-use, so a stale waiter is never resumed with another request's value (2000, 2001); errors are never suppressed with `@`; the signal handler installed before is put back when the last callback for a signal goes | — | `testResumingTwiceIsMisuse`, `sourceAvoidsSuppressionAndDebugConstructs`, `testTheLastRemovalPutsBackThePreviousHandler` |
+| V2.2.1 input validation | 1 | negative, infinite and NAN times are refused (2100), and a finite one, however large, does not hold back the other timers; SIGKILL, SIGSTOP and out-of-range signal numbers are refused before PHP would end the process (2301); a value that is not an open stream, and a stream that `stream_select()` cannot watch, are refused (2200); a refused registration leaves nothing behind | — | `aDelayMustBeAFiniteNumberOfSecondsZeroOrMore`, `aTimerFarInTheFutureDoesNotHoldBackTheOthers`, `aTimeoutMustBeAValidDelay`, `uncatchableSignalsAreRefusedBeforePhpEndsTheProcess`, `onlyOpenStreamResourcesAreAccepted`, `aStreamWithoutADescriptorIsRefusedInBothDirections`, `aClosedStreamCannotBeEnabledAgain`, `aRefusedRegistrationLeavesNothingBehind` |
+| V15.2.2 resource-demanding functionality | 2 | a tick waits for the next timer but not past it, and with only signals watched it sleeps; a stream beyond the limit of `stream_select()` is refused and the others are still served (2200), and a select that fails without a signal ends `run()` instead of spinning; closed streams have their callbacks cancelled; `CompositeCancellation::dispose()` unsubscribes from its sources | keep callbacks from blocking: one blocked callback stalls the loop; close a connection whose stream was refused | `onlySignalsWatchedMeansWaitingNotSpinning`, `aTickWaitsForTheNextTimerButNotPastIt`, `aDescriptorAboveTheLimitOfSelectIsRefusedAndTheOthersAreServed`, `aSelectThatFailsWithoutASignalEndsTheTick`, `closingAWatchedStreamCancelsItsCallbacks`, `aStreamClosedWhileItsCallbackIsDisabledIsForgotten`, `aDisposedCompositeLeavesItsSourcesAlone` |
+| V16.4.1 log injection | 2 | messages are fixed text; a callback id or cancellation reason is typed data on the exception, never text of its message (ADR-013) | escape `$callbackId` and `$reason` before logging them | `controlCharactersOfTheCallerNeverReachAMessage` |
+| V16.5.3 fail securely | 2 | a suspension is single-use, so a stale waiter is never resumed with another request's value (2000, 2001); errors are never suppressed with `@`; the signal handler installed before is put back when the last callback for a signal goes | — | `resumingTwiceIsMisuse`, `sourceAvoidsSuppressionAndDebugConstructs`, `theLastRemovalPutsBackThePreviousHandler` |
 
 Shared state across requests on persistent runtimes: the package declares
 no static properties or variables and keeps no process-wide loop
-(`testDeclaresNoStaticProperties`, `stateIsWriteProtectedAndNeverStatic`).
+(`stateIsWriteProtectedAndNeverStatic`).
+
+The tests that inject a fault or an invalid value and expect a refusal form the
+`fail-closed` group: `kcode test --group=fail-closed` runs them alone, and
+`composer security` includes them.

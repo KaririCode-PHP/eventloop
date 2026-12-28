@@ -16,7 +16,9 @@ namespace KaririCode\EventLoop\Contract;
  * with and never decides when the loop ends — LoopDriver does, from its
  * callback registry. tick() returns within $maxWait seconds, earlier when a
  * stream is ready, a timer is due, a signal arrives or deferred work is
- * queued.
+ * queued, which is how LoopDriver ends the wait on stop(). An exception of a callback leaves tick(), and the deferred
+ * callbacks it kept from running stay queued for the next tick: LoopDriver
+ * counts them as work, so losing one keeps run() from returning.
  *
  * Thread-safety: one adapter per loop, driven from the loop's thread.
  *
@@ -25,9 +27,18 @@ namespace KaririCode\EventLoop\Contract;
  *
  * Example:
  *
- *     $backend = LoopBackend::native();
- *     $backend->adapter->enqueueTick(static fn () => print "next tick\n");
- *     $backend->adapter->tick(0.05); // runs it, then waits up to 50 ms for I/O
+ * ```php
+ * use KaririCode\EventLoop\Core\Adapter\LoopBackend;
+ *
+ * $backend = LoopBackend::native();
+ * $ran = false;
+ * $backend->adapter->enqueueTick(static function () use (&$ran): void {
+ *     $ran = true;
+ * });
+ * $backend->adapter->tick(0.0);   // runs it, then waits for I/O no longer than allowed
+ *
+ * assert($ran && $backend->adapter->name !== '');
+ * ```
  *
  * References: ADR-001 (Composition-Based Loop Architecture); ADR-010 (The
  * Native Adapter Only).

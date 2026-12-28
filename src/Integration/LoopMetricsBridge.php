@@ -35,12 +35,19 @@ use KaririCode\EventLoop\Core\Fiber\Suspension;
  *
  * Example:
  *
- *     use KaririCode\AsyncPrimitives\Core\Monitor\InMemoryMetricsCollector;
- *     use KaririCode\EventLoop\Integration\LoopMetricsBridge;
- *     use KaririCode\EventLoop\LoopFactory;
+ * ```php
+ * use KaririCode\AsyncPrimitives\Core\Monitor\InMemoryMetricsCollector;
+ * use KaririCode\EventLoop\Integration\LoopMetricsBridge;
+ * use KaririCode\EventLoop\LoopFactory;
  *
- *     $metrics = new InMemoryMetricsCollector();
- *     $loop = new LoopMetricsBridge(LoopFactory::create(), $metrics); // the same EventLoop contract, with gauges
+ * $metrics = new InMemoryMetricsCollector();
+ * $loop = new LoopMetricsBridge(LoopFactory::create(), $metrics);   // the same EventLoop contract
+ * $loop->delay(0.01, static fn () => null);
+ *
+ * assert($metrics->snapshot()->gauges['eventloop.timer.active'] === 1);
+ * $loop->run();
+ * assert($metrics->snapshot()->gauges['eventloop.timer.active'] === 0);
+ * ```
  *
  * References: ADR-012 (Metrics through kariricode/async-primitives);
  * ADR-011 (One Name per Operation); Prometheus, "Metric and label naming".

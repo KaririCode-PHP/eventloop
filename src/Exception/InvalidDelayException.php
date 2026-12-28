@@ -27,7 +27,20 @@ use KaririCode\Exception\ConfigurationException;
  *
  * Example:
  *
- *     $loop->delay(-1.0, static fn () => null);   // InvalidDelayException 2100
+ * ```php
+ * use KaririCode\EventLoop\Exception\EventLoopCode;
+ * use KaririCode\EventLoop\Exception\InvalidDelayException;
+ * use KaririCode\EventLoop\LoopDriver;
+ *
+ * $loop = new LoopDriver();
+ * try {
+ *     $loop->delay(-1.0, static fn () => null);
+ * } catch (InvalidDelayException $e) {
+ *     $refused = $e->errorCode;
+ * }
+ * assert(isset($refused));
+ * assert($refused === EventLoopCode::InvalidDelay);
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4, E-047, E-073, E-074;
  * ADR-002 (Unified Callback Registry); ADR-008, ADR-013.

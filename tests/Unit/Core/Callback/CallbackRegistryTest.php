@@ -9,6 +9,7 @@ use KaririCode\EventLoop\Core\Callback\CallbackRegistry;
 use KaririCode\EventLoop\Core\Callback\CallbackType;
 use KaririCode\EventLoop\Exception\UnknownCallbackException;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -95,6 +96,7 @@ final class CallbackRegistryTest extends TestCase
         self::assertFalse($registry->hasActiveWork(), 'and it was the only one counted');
     }
 
+    #[Group('fail-closed')]
     #[Test]
     public function anUnknownIdIsReportedByEveryOperationButRemove(): void
     {

@@ -27,7 +27,21 @@ use KaririCode\Exception\ConfigurationException;
  *
  * Example:
  *
- *     $loop->getSuspension()->suspend();   // nothing is left to resume it: LoopEndedWhileSuspendedException 2003
+ * ```php
+ * use KaririCode\EventLoop\Exception\EventLoopCode;
+ * use KaririCode\EventLoop\Exception\LoopEndedWhileSuspendedException;
+ * use KaririCode\EventLoop\LoopDriver;
+ *
+ * $loop = new LoopDriver();
+ * // nothing is registered that could ever resume it
+ * try {
+ *     $loop->createSuspension()->suspend();
+ * } catch (LoopEndedWhileSuspendedException $e) {
+ *     $refused = $e->errorCode;
+ * }
+ * assert(isset($refused));
+ * assert($refused === EventLoopCode::LoopEndedWhileSuspended);
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4, E-047, E-073, E-074;
  * ADR-003 (Fiber-Based Suspension API); ADR-008, ADR-013.

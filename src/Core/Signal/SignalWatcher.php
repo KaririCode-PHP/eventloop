@@ -27,11 +27,20 @@ use KaririCode\EventLoop\Exception\SignalsUnavailableException;
  *
  * Example:
  *
- *     use KaririCode\EventLoop\Core\Signal\SignalWatcher;
+ * ```php
+ * use KaririCode\EventLoop\Core\Signal\SignalWatcher;
  *
- *     $watcher = new SignalWatcher();
- *     $watcher->add(SIGTERM, 'signal_1', static fn (int $signal) => $server->drain());
- *     $watcher->processPending(); // runs the callback if SIGTERM arrived
+ * $watcher = new SignalWatcher();
+ * $received = 0;
+ * $watcher->add(SIGUSR1, 'signal_1', static function (int $signal) use (&$received): void {
+ *     $received = $signal;
+ * });
+ * posix_kill(getmypid(), SIGUSR1);
+ * $watcher->processPending();   // the callback runs here, not inside the signal handler
+ *
+ * assert($received === SIGUSR1);
+ * $watcher->remove('signal_1');
+ * ```
  *
  * References: ADR-001 (Composition-Based Loop Architecture); ADR-006
  * (Signals, EINTR and the Error Handler); PHP manual, pcntl_signal() and
@@ -57,6 +66,9 @@ final class SignalWatcher implements \Countable
     /** @var array<int, true> Signals recorded since the last dispatch */
     private array $pending = [];
 
+    /** @var array<string, int> Signal of each callback that an exception of another one kept from running, by key */
+    private array $undelivered = [];
+
     /**
      * @param callable(int): mixed $callback receives the signal number
      */
@@ -78,7 +90,7 @@ final class SignalWatcher implements \Countable
         }
 
         $signal = $this->signalOf[$key];
-        unset($this->signalOf[$key], $this->listeners[$signal][$key]);
+        unset($this->signalOf[$key], $this->listeners[$signal][$key], $this->undelivered[$key]);
 
         if ($this->listeners[$signal] === []) {
             unset($this->listeners[$signal], $this->pending[$signal]);
@@ -87,7 +99,9 @@ final class SignalWatcher implements \Countable
     }
 
     /**
-     * Run the callbacks of every signal recorded since the last call.
+     * Run the callbacks of every signal recorded since the last call. An
+     * exception of a callback leaves processPending(); the callbacks it kept
+     * from running receive their signal in the next call.
      */
     public function processPending(): void
     {
@@ -100,13 +114,16 @@ final class SignalWatcher implements \Countable
         $arrived = $this->pending;
         $this->pending = [];
 
-        foreach (array_keys($arrived) as $signal) {
-            foreach (array_keys($this->listeners[$signal] ?? []) as $key) {
-                // A callback that ran before may have removed this one
-                if (isset($this->listeners[$signal][$key])) {
-                    ($this->listeners[$signal][$key])($signal);
-                }
+        try {
+            $this->deliver($this->undelivered);
+
+            foreach (array_keys($arrived) as $signal) {
+                unset($arrived[$signal]);
+                $this->deliver(array_fill_keys(array_keys($this->listeners[$signal] ?? []), $signal));
             }
+        } finally {
+            // Empty unless a callback threw: the signals not reached yet, if still watched
+            $this->pending += array_intersect_key($arrived, $this->listeners);
         }
     }
 
@@ -122,6 +139,29 @@ final class SignalWatcher implements \Countable
     }
 
     // ── Internal ─────────────────────────────────────────────────────────
+
+    /**
+     * Run each callback with its signal, and keep the rest when one throws.
+     *
+     * @param array<string, int> $due signal of each callback, by key
+     */
+    private function deliver(array $due): void
+    {
+        $this->undelivered = [];
+
+        try {
+            foreach ($due as $key => $signal) {
+                unset($due[$key]);
+
+                // A callback that ran before may have removed this one
+                if (isset($this->listeners[$signal][$key])) {
+                    ($this->listeners[$signal][$key])($signal);
+                }
+            }
+        } finally {
+            $this->undelivered = array_filter($due, fn(int $signal, string $key): bool => isset($this->listeners[$signal][$key]), \ARRAY_FILTER_USE_BOTH);
+        }
+    }
 
     private function install(int $signal): void
     {

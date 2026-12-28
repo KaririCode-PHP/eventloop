@@ -7,6 +7,7 @@ namespace KaririCode\EventLoop\Tests\Unit\Core\Stream;
 use KaririCode\EventLoop\Core\Stream\StreamWatcher;
 use KaririCode\EventLoop\Exception\InvalidStreamException;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -165,6 +166,7 @@ final class StreamWatcherTest extends TestCase
         self::assertSame([], $watcher->closedKeys());
     }
 
+    #[Group('fail-closed')]
     #[Test]
     public function onlyOpenStreamResourcesAreAccepted(): void
     {

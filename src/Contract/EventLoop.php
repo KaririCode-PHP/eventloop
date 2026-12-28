@@ -7,6 +7,7 @@ namespace KaririCode\EventLoop\Contract;
 use KaririCode\EventLoop\Core\Fiber\Suspension;
 use KaririCode\EventLoop\Exception\InvalidStreamException;
 use KaririCode\EventLoop\Exception\LoopMisuseException;
+use KaririCode\EventLoop\Exception\RunWhileRunningException;
 use KaririCode\EventLoop\Exception\UnknownCallbackException;
 use KaririCode\EventLoop\Exception\UnsupportedSignalException;
 
@@ -24,9 +25,14 @@ use KaririCode\EventLoop\Exception\UnsupportedSignalException;
  * come from the registering call. A one-shot callback (delay, defer) is
  * unregistered before it runs, and a stream callback when its stream is
  * closed, so cancel(), disable() and unreference() ignore an unknown id;
- * enable() and reference() throw UnknownCallbackException for one. run() is not reentrant: calling it from a callback throws; it
+ * enable() and reference() throw UnknownCallbackException for one. run() is
+ * not reentrant: a callback that calls it gets LoopMisuseException, also after
+ * stop(), until run() has returned; and a callback that waits suspends a fiber
+ * of its own, not the {main} or the fiber that runs the loop. run()
  * returns once no referenced, enabled callback is left or stop() is called.
- * Without an error handler, a callback's exception leaves run().
+ * Without an error handler, a callback's exception leaves run(). Nothing else
+ * is lost by it: the next run() goes on with the callbacks that were due, and
+ * a repeat that threw runs again after its interval.
  *
  * Thread-safety: one loop per process or worker, driven from one thread;
  * create it and pass it explicitly — there is no process-wide loop (Spec
@@ -38,10 +44,20 @@ use KaririCode\EventLoop\Exception\UnsupportedSignalException;
  *
  * Example:
  *
- *     $tick = $loop->repeat(1.0, static fn () => print "tick\n");
- *     $loop->delay(3.5, static fn () => $loop->cancel($tick));
- *     $loop->defer(static fn () => print "first, on the next tick\n");
- *     $loop->run(); // returns when no referenced callback is left, or on stop()
+ * ```php
+ * use KaririCode\EventLoop\LoopDriver;
+ *
+ * $loop = new LoopDriver();
+ * $sent = [];
+ * $retry = $loop->repeat(0.01, static function () use (&$sent, &$retry, $loop): void {
+ *     $sent[] = 'order 1042';
+ *     if (count($sent) === 3) {
+ *         $loop->cancel($retry);
+ *     }
+ * });
+ * $loop->run();   // returns when no referenced callback is left
+ * assert(count($sent) === 3);
+ * ```
  *
  * References: ADR-001 (Composition-Based Loop Architecture); ADR-002
  * (Unified Callback Registry); ADR-003 (Fiber-Based Suspension API); ADR-004
@@ -59,10 +75,20 @@ interface EventLoop
 {
     // ── Lifecycle ────────────────────────────────────────────────────────
 
+    /**
+     * Run the callbacks as their moments come, until none that is enabled and
+     * referenced is left or stop() is called.
+     *
+     * @throws RunWhileRunningException when run() has not returned yet (2004)
+     * @throws InvalidStreamException   when the loop can no longer wait for a stream it watches (2200); cancel the callbacks of that stream before the next run()
+     * @throws \Throwable               what a callback throws, when there is no error handler
+     */
     public function run(): void;
 
+    /** End run() after the current tick, which no longer waits: what is due in it still runs. */
     public function stop(): void;
 
+    /** Whether run() was called and has not returned yet, also after stop(). */
     public function isRunning(): bool;
 
     // ── Timers ───────────────────────────────────────────────────────────
@@ -119,7 +145,7 @@ interface EventLoop
      *
      * @return string Callback id
      *
-     * @throws InvalidStreamException for a value that is not an open stream (2200)
+     * @throws InvalidStreamException for a value that is not an open stream, or a stream the loop cannot watch (2200)
      */
     public function onReadable($stream, callable $callback): string;
 
@@ -132,7 +158,7 @@ interface EventLoop
      *
      * @return string Callback id
      *
-     * @throws InvalidStreamException for a value that is not an open stream (2200)
+     * @throws InvalidStreamException for a value that is not an open stream, or a stream the loop cannot watch (2200)
      */
     public function onWritable($stream, callable $callback): string;
 
@@ -161,8 +187,8 @@ interface EventLoop
     /**
      * Resume a disabled callback; a delay starts its full delay again.
      *
-     * @throws UnknownCallbackException for an id that is not registered (2050)
-     * @throws InvalidStreamException   for a stream callback whose stream was closed while disabled (2200)
+     * @throws UnknownCallbackException for an id that is not registered (2050), such as the one of a stream that was closed before the last tick
+     * @throws InvalidStreamException   for a stream callback whose stream was closed since then (2200)
      */
     public function enable(string $callbackId): void;
 
@@ -178,7 +204,11 @@ interface EventLoop
 
     // ── Fibers ───────────────────────────────────────────────────────────
 
-    /** @return Suspension<mixed> */
+    /**
+     * A wait for one result. A callback suspends it in a fiber of its own.
+     *
+     * @return Suspension<mixed>
+     */
     public function createSuspension(): Suspension;
 
     // ── Errors ───────────────────────────────────────────────────────────

@@ -8,6 +8,7 @@ use KaririCode\EventLoop\Contract\LoopAdapter;
 use KaririCode\EventLoop\Core\Signal\SignalWatcher;
 use KaririCode\EventLoop\Core\Stream\StreamWatcher;
 use KaririCode\EventLoop\Core\Timer\TimerScheduler;
+use KaririCode\EventLoop\Exception\InvalidStreamException;
 
 /**
  * The adapter of plain PHP: one tick runs the deferred callbacks, the due
@@ -18,19 +19,39 @@ use KaririCode\EventLoop\Core\Timer\TimerScheduler;
  * Preconditions: the scheduler and watchers are the ones LoopDriver
  * registers on (LoopBackend). The wait is 0 while deferred work is queued,
  * and nothing is waited for when no timer, stream or signal is watched.
+ * An exception of a callback leaves tick(); what it kept from running stays
+ * queued, due or watched, and runs in the next tick. A stream that
+ * stream_select() cannot watch — without a descriptor, or with one numbered
+ * PHP_FD_SETSIZE or above — is refused when it is added
+ * (InvalidStreamException 2200), because one of them makes the wait fail for
+ * all. Should a wait fail without a signal all the same, tick() throws that
+ * exception: remove the watchers of that stream before the next tick.
  *
  * Thread-safety: one adapter per loop, driven from the loop's thread.
  *
- * Side effects: runs callbacks; blocks the process in stream_select() or
- * usleep(); a warning from stream_select() (an interrupted wait) is
- * absorbed by a scoped error handler and the tick ends early.
+ * Side effects: the constructor tells the stream watcher which streams to
+ * refuse; tick() runs callbacks and blocks the process in stream_select() or
+ * usleep(). The warning of an interrupted wait goes to an error handler
+ * scoped to that call, and the tick ends early.
  *
  * Example:
  *
- *     use KaririCode\EventLoop\Core\Adapter\LoopBackend;
+ * ```php
+ * use KaririCode\EventLoop\Core\Adapter\NativeAdapter;
+ * use KaririCode\EventLoop\Core\Signal\SignalWatcher;
+ * use KaririCode\EventLoop\Core\Stream\StreamWatcher;
+ * use KaririCode\EventLoop\Core\Timer\TimerScheduler;
  *
- *     $backend = LoopBackend::native();
- *     $backend->adapter->tick(0.05); // nothing watched: returns at once
+ * [$timers, $fired] = [new TimerScheduler(), false];
+ * $adapter = new NativeAdapter($timers, new StreamWatcher(), new SignalWatcher());
+ * $timers->addTimer(0.01, static function () use (&$fired): void {
+ *     $fired = true;
+ * });
+ * $adapter->tick(0.02);   // nothing is due yet: sleeps until the timer is
+ * $adapter->tick(0.0);
+ *
+ * assert($fired);
+ * ```
  *
  * References: ADR-001 (Composition-Based Loop Architecture); ADR-006
  * (Signals, EINTR and the Error Handler); ADR-010 (The Native Adapter
@@ -51,7 +72,9 @@ final class NativeAdapter implements LoopAdapter
         private readonly TimerScheduler $timers,
         private readonly StreamWatcher $streams,
         private readonly SignalWatcher $signals,
-    ) {}
+    ) {
+        $this->streams->acceptOnly(self::canSelect(...));
+    }
 
     #[\Override]
     public function enqueueTick(callable $callback): void
@@ -82,8 +105,14 @@ final class NativeAdapter implements LoopAdapter
         $batch = $this->deferred;
         $this->deferred = [];
 
-        foreach ($batch as $callback) {
-            $callback();
+        try {
+            foreach ($batch as $position => $callback) {
+                unset($batch[$position]);
+                $callback();
+            }
+        } finally {
+            // Empty unless a callback threw: the rest runs first in the next tick
+            $this->deferred = [...$batch, ...$this->deferred];
         }
     }
 
@@ -127,8 +156,51 @@ final class NativeAdapter implements LoopAdapter
             restore_error_handler();
         }
 
-        if ($ready !== false && $ready > 0) {
+        if ($ready === false) {
+            $this->assertSelectable();
+        } elseif ($ready > 0) {
             $this->streams->dispatch($read, $write);
+        }
+    }
+
+    /**
+     * After a wait that failed: unless a signal ended it, each tick would fail the same way.
+     *
+     * @throws InvalidStreamException when stream_select() cannot watch the streams
+     */
+    private function assertSelectable(): void
+    {
+        // Empty when a signal handler of the application closed the last one
+        $streams = [...$this->streams->readStreams, ...$this->streams->writeStreams];
+
+        if ($streams !== [] && !self::canSelect(...$streams)) {
+            throw InvalidStreamException::notSelectable();
+        }
+    }
+
+    /**
+     * Whether stream_select() can watch the streams, asked with a wait of
+     * 0 s, which takes no data from them.
+     *
+     * @param resource ...$streams
+     */
+    private static function canSelect(...$streams): bool
+    {
+        $none = null;
+        $warning = '';
+        set_error_handler(static function (int $level, string $message) use (&$warning): bool {
+            $warning = $message;
+
+            return true;
+        });
+
+        try {
+            // [4] is EINTR: a signal ended the call, which says nothing about the streams
+            return stream_select($streams, $none, $none, 0) !== false || str_contains($warning, '[4]');
+        } catch (\ValueError) {
+            return false; // none of them has a descriptor
+        } finally {
+            restore_error_handler();
         }
     }
 

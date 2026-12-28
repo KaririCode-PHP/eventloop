@@ -6,6 +6,104 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [6.1.0] — 2026-12-28
+
+### Security
+
+- One connection too many could stop a whole server. A stream whose descriptor is
+  numbered 1024 or above on most builds made `stream_select()` fail for every
+  stream: no stream callback ran any more, nothing was reported, and the loop
+  used a whole core. `onReadable()`, `onWritable()` and `enable()` now refuse
+  that stream with `InvalidStreamException` (2200), and the others are still
+  served. In a server, catch the exception where you register a connection, and
+  close that connection ([Streams](README.md#streams)). A process that may not
+  open more than 1024 files (`ulimit -n`) was not affected.
+- A delay, interval or timeout of about 9.2e12 seconds or more could stop every
+  other timer of the loop. A finite time, however large, no longer holds back
+  the others. A program that takes such a time from outside, for example from a
+  response header, needs only the update.
+
+### Fixed
+
+- A stream without a descriptor, such as `php://memory`, is refused with
+  `InvalidStreamException` (2200) when you register it. Alone it ended `run()`
+  with a `ValueError`; next to a socket its callback never ran.
+- After the exception of a callback left `run()`, the loop can run again. The
+  other callbacks deferred for the same tick were lost, and the next `run()`
+  used a whole core and never returned; a `repeat()` that threw never ran
+  again; and other callbacks missed a signal that had arrived. Nothing is lost
+  now.
+- A suspension of {main} whose wait an exception ended no longer stops a later
+  `run()` when it is resumed.
+- A cancelled timer lets go of its callback at once. It kept the callback, and
+  what the callback used, until its time came: a server that gives each request
+  a timeout of 30 s held the requests of the last 30 s, although all were done.
+- A stream callback that is disabled when its stream closes is cancelled at the
+  next tick, like an enabled one. It stayed registered for ever: a server that
+  disables the callback of a slow client kept each connection that closed
+  meanwhile in memory. After that tick `enable()` throws
+  `UnknownCallbackException` (2050) for it; before, as ever,
+  `InvalidStreamException` (2200). Catch both where you enable a callback whose
+  stream may be gone.
+- After `stop()`, a callback could start the loop again, with `run()` or with a
+  suspension in {main}, before the first `run()` had returned; with a repeat as
+  the only work the loop then never ended and used a whole core. Both are refused
+  as they are before `stop()`: `RunWhileRunningException` (2004) and
+  `MainSuspendedWhileRunningException` (2002). `isRunning()` is true until `run()`
+  has returned; it was false right after `stop()`, so code that asks it to learn of
+  a `stop()` needs a flag of its own.
+- `stop()` ends the wait of the current tick. When another timer or stream was
+  registered, a suspension in {main} came back up to 50 ms after it had been
+  resumed, each time. A program that calls `run()` over and over, with a `stop()`
+  in each turn, and rested in that wait now has to wait by itself; otherwise it
+  uses a whole core.
+- When `run()` itself was called in a fiber, a callback that called `suspend()`
+  directly parked the loop, and none of its callbacks ran until something outside
+  the loop resumed that suspension. It is refused with
+  `MainSuspendedWhileRunningException` (2002): start a fiber in the callback and
+  suspend there.
+
+### Added
+
+- `Suspension` takes an optional fourth argument, `$loopRunsHere`. An `EventLoop`
+  of your own that passes it gets the refusal of a callback that would park the
+  fiber the loop runs in.
+
+### Changed
+
+- **`kariricode/exception` ^3.0 is required.** 2.x is no longer accepted, because its support ends.
+  Exception 3.0 changes no class, family, code or message of the exceptions of this package. Only code that
+  uses `InvalidCodeBlockException`, `InvalidErrorCodeTableException` or `InvalidFailureException` of
+  `kariricode/exception` may have to change: 3.0 replaces the last two by six classes, and every one is
+  built by a named constructor. See its
+  [upgrade guide](https://github.com/KaririCode-PHP/exception/blob/main/UPGRADE.md#upgrading-from-2x-to-30).
+- The tests that expect a refusal form the `fail-closed` group, which
+  `composer security` runs.
+- Adopt KaririCode DevKit 1.15.0 and its first-party cognitive
+  complexity checks (Specification 4.10.1, E-099), replacing the abandoned
+  external rule. CI PHAR pins and the tool lock are updated; the analysis
+  scope and complexity limits are unchanged.
+- The package declares KaririCode Specification 4.11.0 (`extra.kariricode.spec`), and its quality
+  record is [QD-V4110-COMPLIANCE](docs/quality/QD-V4110-COMPLIANCE.md). CI runs the gates with
+  KaririCode DevKit 1.15.0, pinned by version and SHA-256.
+
+### Documentation
+
+- The README opens with what the library is for, its use cases and its feature
+  families (Specification 4.11.0 §17.2, E-101).
+- README, SPEC-001 and SECURITY.md say that a `FiberLocal` value assigned outside
+  a fiber stays until `clear()`: a worker that handles its requests there must
+  call it between them.
+- The README says that a stream callback the loop cancelled stays in the gauge
+  `eventloop.stream.active` until you `cancel()` it through the metrics bridge.
+
+## [6.0.1] — 2026-12-20
+
+### Documentation
+
+- Route private vulnerability reports to security@kariricode.org and clarify the
+  support boundaries in `SECURITY.md`. No runtime changes.
+
 ## [6.0.0] — 2026-12-18
 
 Conformance with KaririCode Specification 4.8.1: one final class per
@@ -216,7 +314,10 @@ Delivered as tarballs and never published:
   adapters), the unified callback registry, fiber suspensions and
   cooperative cancellation.
 
-[Unreleased]: https://github.com/KaririCode-PHP/eventloop/compare/v5.0.0...HEAD
+[Unreleased]: https://github.com/KaririCode-PHP/eventloop/compare/v6.1.0...HEAD
+[6.1.0]: https://github.com/KaririCode-PHP/eventloop/compare/v6.0.1...v6.1.0
+[6.0.1]: https://github.com/KaririCode-PHP/eventloop/compare/v6.0.0...v6.0.1
+[6.0.0]: https://github.com/KaririCode-PHP/eventloop/compare/v5.0.0...v6.0.0
 [5.0.0]: https://github.com/KaririCode-PHP/eventloop/compare/v4.2.1...v5.0.0
 [4.2.1]: https://github.com/KaririCode-PHP/eventloop/compare/v4.2.0...v4.2.1
 [4.2.0]: https://github.com/KaririCode-PHP/eventloop/releases/tag/v4.2.0

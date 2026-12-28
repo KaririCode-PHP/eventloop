@@ -11,9 +11,10 @@ use KaririCode\EventLoop\Exception\InvalidStreamException;
  * one stream for reading or for writing, and several may watch the same
  * stream. dispatch() runs the callbacks of the streams stream_select()
  * reported ready; a stream closed while watched is left out of the next
- * select and reported by closedKeys(), so LoopDriver cancels its callbacks.
+ * select and reported by closedKeys().
  *
- * Preconditions: a stream is an open stream resource when it is added
+ * Preconditions: a stream is an open stream resource when it is added, and
+ * one that the adapter driving this watcher can wait for
  * (InvalidStreamException 2200 otherwise); keys are unique per watcher.
  *
  * Thread-safety: mutable state of one loop, used from its thread.
@@ -22,11 +23,22 @@ use KaririCode\EventLoop\Exception\InvalidStreamException;
  *
  * Example:
  *
- *     use KaririCode\EventLoop\Core\Stream\StreamWatcher;
+ * ```php
+ * use KaririCode\EventLoop\Core\Stream\StreamWatcher;
  *
- *     $watcher = new StreamWatcher();
- *     $watcher->addRead($socket, 'readable_1', static fn ($stream) => fread($stream, 8192));
- *     $watcher->remove('readable_1');
+ * $socket = fopen('php://memory', 'w+');
+ * fwrite($socket, 'order 1042');
+ * rewind($socket);
+ * $read = '';
+ * $watcher = new StreamWatcher();
+ * $watcher->addRead($socket, 'readable_1', static function ($stream) use (&$read): void {
+ *     $read = fread($stream, 8192);
+ * });
+ * $watcher->dispatch([$socket], []);   // what stream_select() reported ready
+ *
+ * assert($read === 'order 1042' && count($watcher) === 1);
+ * $watcher->remove('readable_1');
+ * ```
  *
  * References: ADR-001 (Composition-Based Loop Architecture); ADR-002
  * (Unified Callback Registry); PHP manual, stream_select().
@@ -45,13 +57,28 @@ final class StreamWatcher implements \Countable
     /** @var array<string, array{mixed, \Closure(mixed): mixed}> Write watchers by key */
     private array $writers = [];
 
+    /** @var (\Closure(resource): bool)|null Whether the adapter can wait for a stream; without one, every open stream is accepted */
+    private ?\Closure $watchable = null;
+
+    /**
+     * Refuse each stream added from now on that the adapter cannot wait for.
+     *
+     * @param \Closure(resource): bool $watchable
+     *
+     * @internal Called by NativeAdapter, for the limits of stream_select().
+     */
+    public function acceptOnly(\Closure $watchable): void
+    {
+        $this->watchable = $watchable;
+    }
+
     /**
      * @param mixed                  $stream an open stream resource
      * @param callable(mixed): mixed $callback receives the stream
      */
     public function addRead($stream, string $key, callable $callback): void
     {
-        $this->readers[$key] = [self::open($stream), $callback(...)];
+        $this->readers[$key] = [$this->accepted($stream), $callback(...)];
     }
 
     /**
@@ -60,7 +87,7 @@ final class StreamWatcher implements \Countable
      */
     public function addWrite($stream, string $key, callable $callback): void
     {
-        $this->writers[$key] = [self::open($stream), $callback(...)];
+        $this->writers[$key] = [$this->accepted($stream), $callback(...)];
     }
 
     /** Stop the watcher under $key; an unknown key is ignored. */
@@ -127,10 +154,14 @@ final class StreamWatcher implements \Countable
     /**
      * @return resource
      */
-    private static function open(mixed $stream)
+    private function accepted(mixed $stream)
     {
         if (!\is_resource($stream) || get_resource_type($stream) !== 'stream') {
             throw InvalidStreamException::notAnOpenStream();
+        }
+
+        if ($this->watchable !== null && !($this->watchable)($stream)) {
+            throw InvalidStreamException::notSelectable();
         }
 
         return $stream;

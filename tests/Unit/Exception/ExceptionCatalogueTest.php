@@ -7,6 +7,7 @@ namespace KaririCode\EventLoop\Tests\Unit\Exception;
 use KaririCode\Contract\Exception\Configuration;
 use KaririCode\Contract\Exception\NotFound;
 use KaririCode\Contract\Exception\Runtime;
+use KaririCode\EventLoop\Core\Cancellation\CancellationSource;
 use KaririCode\EventLoop\Exception\CancelledException;
 use KaririCode\EventLoop\Exception\CompositeTooSmallException;
 use KaririCode\EventLoop\Exception\EventLoopCode;
@@ -24,9 +25,11 @@ use KaririCode\EventLoop\Exception\SuspensionResumedTwiceException;
 use KaririCode\EventLoop\Exception\SuspensionReusedException;
 use KaririCode\EventLoop\Exception\UnknownCallbackException;
 use KaririCode\EventLoop\Exception\UnsupportedSignalException;
+use KaririCode\EventLoop\LoopDriver;
 use KaririCode\Exception\CodeBlock;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -53,13 +56,14 @@ final class ExceptionCatalogueTest extends TestCase
     {
         yield 'resumed twice' => [static fn() => SuspensionResumedTwiceException::resumed(), EventLoopCode::SuspensionResumedTwice, Configuration::class, 'The suspension was already resumed.'];
         yield 'reused' => [static fn() => SuspensionReusedException::suspendedAgain(), EventLoopCode::SuspensionReused, Configuration::class, 'The suspension is already suspended or was used before; create one per wait.'];
-        yield 'main inside loop' => [static fn() => MainSuspendedWhileRunningException::fromACallback(), EventLoopCode::MainSuspendedWhileRunning, Configuration::class, 'A suspension in {main} cannot run the loop from inside a loop callback; suspend from a fiber.'];
+        yield 'main inside loop' => [static fn() => MainSuspendedWhileRunningException::fromACallback(), EventLoopCode::MainSuspendedWhileRunning, Configuration::class, 'A loop callback cannot suspend {main} or the fiber that runs the loop; start a fiber and suspend there.'];
         yield 'loop ended' => [static fn() => LoopEndedWhileSuspendedException::beforeResume(), EventLoopCode::LoopEndedWhileSuspended, Configuration::class, 'The loop stopped, out of work or by stop(), before the suspension in {main} was resumed.'];
         yield 'reentrant run' => [static fn() => RunWhileRunningException::notReentrant(), EventLoopCode::RunWhileRunning, Configuration::class, 'run() was called while the loop is running; it is not reentrant.'];
         yield 'delay' => [static fn() => InvalidDelayException::notFiniteOrNegative(), EventLoopCode::InvalidDelay, Configuration::class, 'A timer delay or interval must be a finite number of seconds, 0 or more.'];
         yield 'composite' => [static fn() => CompositeTooSmallException::fewerThanTwo(0), EventLoopCode::CompositeTooSmall, Configuration::class, 'A composite cancellation needs at least two tokens.'];
         yield 'unknown callback' => [static fn() => UnknownCallbackException::notRegistered('delay_3'), EventLoopCode::UnknownCallback, NotFound::class, 'No callback is registered under that id.'];
         yield 'stream' => [static fn() => InvalidStreamException::notAnOpenStream(), EventLoopCode::InvalidStream, Configuration::class, 'The value is not an open stream resource.'];
+        yield 'unwatchable stream' => [static fn() => InvalidStreamException::notSelectable(), EventLoopCode::InvalidStream, Configuration::class, 'stream_select() cannot watch the stream: it has no descriptor, or one numbered PHP_FD_SETSIZE or above.'];
         yield 'no pcntl' => [static fn() => SignalsUnavailableException::noPcntl(), EventLoopCode::SignalsUnavailable, Configuration::class, 'Signal watchers need ext-pcntl, which is not loaded.'];
         yield 'uncatchable' => [static fn() => SignalNotCatchableException::onThisPlatform(9), EventLoopCode::SignalNotCatchable, Configuration::class, 'The signal cannot be caught on this platform.'];
         yield 'cancelled' => [static fn() => OperationCancelledException::onRequest(''), EventLoopCode::Cancelled, Runtime::class, 'The operation was cancelled.'];
@@ -86,9 +90,9 @@ final class ExceptionCatalogueTest extends TestCase
     #[Test]
     public function everyCodeHasAFactoryAndSitsInTheElBlock(): void
     {
-        $used = array_map(static fn(array $row): EventLoopCode => $row[1], iterator_to_array(self::factories()));
+        $used = array_map(static fn(array $row): int => $row[1]->value, iterator_to_array(self::factories()));
 
-        self::assertEqualsCanonicalizing(EventLoopCode::cases(), array_values($used), 'one factory per code, no orphan codes');
+        self::assertEqualsCanonicalizing(array_column(EventLoopCode::cases(), 'value'), array_values(array_unique($used)), 'no orphan codes');
         self::assertSame('EL', EventLoopCode::prefix());
         self::assertEquals(new CodeBlock(2000, 2499), EventLoopCode::block());
     }
@@ -107,6 +111,25 @@ final class ExceptionCatalogueTest extends TestCase
         self::assertInstanceOf(CancelledException::class, OperationTimedOutException::after(1.0));
         self::assertInstanceOf(LoopMisuseException::class, InvalidDelayException::notFiniteOrNegative());
         self::assertInstanceOf(UnsupportedSignalException::class, SignalsUnavailableException::noPcntl());
+    }
+
+    #[Group('fail-closed')]
+    #[Test]
+    public function controlCharactersOfTheCallerNeverReachAMessage(): void
+    {
+        $hostile = "delay_1\r\nInjected: 1";
+        $source = new CancellationSource();
+        $source->cancel($hostile);
+        $loop = new LoopDriver();
+
+        foreach ([$source->token->throwIfCancelled(...), static fn() => $loop->enable($hostile)] as $refused) {
+            try {
+                $refused();
+                self::fail('refused');
+            } catch (OperationCancelledException|UnknownCallbackException $e) {
+                self::assertDoesNotMatchRegularExpression('/[[:cntrl:]]|Injected/', $e->getMessage());
+            }
+        }
     }
 
     #[Test]

@@ -6,17 +6,24 @@
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![ARFA](https://img.shields.io/badge/ARFA-1.3%20level%201-blue)](#conformance)
 [![ASVS](https://img.shields.io/badge/ASVS-5.0%20level%201-blue)](SECURITY.md)
-[![Spec](https://img.shields.io/badge/Spec-4.8.1-blue)](https://github.com/KaririCode-PHP/specification/releases/tag/v4.8.1)
+[![Spec](https://img.shields.io/badge/Spec-4.11.0-blue)](https://github.com/KaririCode-PHP/specification/releases/tag/v4.11.0)
 
 Event loop on stream_select: timers, stream readiness, signals, microtasks, fiber suspensions and cancellation.
 
-Everything sits behind one `EventLoop` contract. It runs on `stream_select()`,
-with no extension required; ext-pcntl adds signal watchers.
-[kariricode/async](https://github.com/KaririCode-PHP/async) builds its promises
-on it.
+A PHP process that waits for one socket, one timer or one child does nothing
+else in the meantime. This library lets one process wait for many things at
+once and run a callback, or continue a fiber, when each of them is ready. Use it
+to build a daemon that works every few seconds, a server or relay that talks to
+many sockets, a worker that finishes its current work on SIGTERM, or a call that
+gives up after a time limit.
+
+It works in any PHP 8.4 command-line process, without a framework, a service or
+an extension; signals need ext-pcntl.
 
 ## Contents
 
+- [Overview](#overview)
+- [Features](#features)
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Usage](#usage)
@@ -37,6 +44,70 @@ on it.
 - [Changelog](#changelog)
 - [License](#license)
 
+## Overview
+
+You register callbacks for a time, a stream or a signal, and call `run()`. The
+loop runs each callback when its moment comes, one after the other in one
+thread, and returns when nothing is left to wait for. Code that prefers to read
+from top to bottom waits with a suspension: a fiber stops at that line, the loop
+goes on with the rest, and the line returns the result. Everything is behind the
+`EventLoop` contract, which you create once and pass to the code that needs it.
+
+| You want to | Use | See |
+|---|---|---|
+| run a task after a delay or every few seconds | `delay()` or `repeat()` | [Usage](#usage) |
+| read and write many sockets or pipes in one process | `onReadable()` and `onWritable()` | [Streams](#streams) |
+| finish the current work when the process manager stops the worker | `onSignal()` | [Signals](#signals) |
+| wait for a result without nested callbacks | a suspension | [Suspensions](#suspensions) |
+| give up after a time limit, a user's abort or a shutdown | cancellation tokens | [Cancellation](#cancellation) |
+| stop reading while the consumer is behind | `disable()` and `enable()` | [Callback ids](#callback-ids) |
+
+**Boundaries.** The loop tells you when a stream is ready. Opening it, making it
+non-blocking and speaking its protocol are the application's work. It does not
+turn a blocking call into an asynchronous one: a query through PDO or a
+`sleep()` inside a callback stops every other callback. For promises, channels,
+worker pools and cron schedules on this loop, use
+[`kariricode/async`](https://github.com/KaririCode-PHP/async); to consume jobs
+on it, use the event-loop worker of
+[`kariricode/queue`](https://github.com/KaririCode-PHP/queue).
+
+## Features
+
+- **Timers.** Once or repeated, in seconds with fractions, on a monotonic clock
+  that a change of the system time does not move. A repeated timer runs at most
+  once per tick, so a slow callback does not cause a burst. [Usage](#usage)
+- **Streams.** Readable and writable callbacks for sockets, pipes and other
+  streams that `stream_select()` accepts, several for one stream if you wish. The
+  callbacks of a closed stream are cancelled for you. [Streams](#streams)
+- **Signals.** Callbacks run on the loop, never in the middle of another
+  callback. The handler that was there before comes back when you cancel the last
+  callback for that signal. A signal that arrives several times between two ticks
+  runs its callbacks once. Needs ext-pcntl. [Signals](#signals)
+- **Deferred work.** `defer()` runs a callback on the next tick; `queue()` runs a
+  microtask right after the current callback.
+  [SPEC-001](docs/spec/SPEC-001-eventloop-contract.md)
+- **Control of each callback.** Cancel it, pause and resume it, or let it run
+  without keeping the process alive. The same calls serve every kind that has an
+  id, which is all but the microtasks. [Callback ids](#callback-ids)
+- **Suspensions.** Wait for a result inside a fiber, or in the main script, where
+  the wait runs the loop. [Suspensions](#suspensions)
+- **Values per fiber.** `FiberLocal` keeps a trace id, a tenant or a log context
+  apart between concurrent tasks.
+  [Example in the reference](src/Core/Fiber/FiberLocal.php)
+- **Cancellation.** A source you cancel yourself, a timeout, or the first of
+  several tokens. An operation can ask, throw or subscribe.
+  [Cancellation](#cancellation)
+- **Errors.** Set one handler and an exception in a callback goes to it while the
+  loop goes on. Without a handler the exception leaves `run()`, and you may call
+  `run()` again to go on with the rest.
+  [Errors](#errors)
+- **Metrics.** A decorator reports how many timers, streams and signals are
+  watched to a collector of `kariricode/async-primitives`. [Metrics](#metrics)
+- **Another backend.** The package has one adapter, on `stream_select()`. An
+  epoll or libuv backend is a class of yours that implements `LoopAdapter` over
+  the same timers, stream watcher and signal watcher.
+  [ADR-010](docs/adr/ADR-010-native-adapter-only.md)
+
 ## Requirements
 
 Requires PHP 8.4. Runtime dependencies: kariricode/contract,
@@ -51,22 +122,41 @@ composer require kariricode/eventloop
 
 ## Usage
 
+Save this file as `loop.php` in the root of a Composer project and run
+`php loop.php`. It needs no service or extension, and prints `started`, then a
+few times `heartbeat`, then `done`.
+
 ```php
+<?php
+
+declare(strict_types=1);
+
+require 'vendor/autoload.php';
+
 use KaririCode\EventLoop\LoopFactory;
 
 $loop = LoopFactory::create(); // one per process or worker, passed to what needs it
+$log = [];
 
-$loop->defer(static fn () => print "first, on the next tick\n");
-$loop->delay(0.5, static fn () => print "half a second later\n");
-
-$tick = $loop->repeat(0.2, static fn () => print "tick\n");
-$loop->delay(0.7, static fn () => $loop->cancel($tick));
+$loop->defer(static function () use (&$log): void {
+    $log[] = 'started'; // on the next tick
+});
+$heartbeat = $loop->repeat(0.1, static function () use (&$log): void {
+    $log[] = 'heartbeat';
+});
+$loop->delay(0.35, static function () use ($loop, $heartbeat, &$log): void {
+    $log[] = 'done';
+    $loop->cancel($heartbeat);
+});
 
 $loop->run(); // returns when no referenced callback is left, or after stop()
+
+echo implode("\n", $log), "\n";
+assert($log[0] === 'started' && $log[1] === 'heartbeat' && end($log) === 'done');
 ```
 
 There is no process-wide loop: static state outlives the request on
-persistent runtimes (Spec V4.3.3 §12), so the loop is created once and
+persistent runtimes (Spec V4.11.0 §12), so the loop is created once and
 passed explicitly, typed as the `EventLoop` contract (ADR-007).
 
 ## Callback ids
@@ -88,7 +178,10 @@ $loop->cancel($reader);  // removed for good
 `cancel()`, `disable()` and `unreference()` ignore an unknown id — a delay
 or defer is unregistered before it runs, a stream callback when its stream
 is closed — while `enable()` and `reference()` throw
-`UnknownCallbackException` (2050).
+`UnknownCallbackException` (2050). A stream that is closed while its callback is
+disabled takes the callback with it at the next tick; until then `enable()`
+throws `InvalidStreamException` (2200). Catch both where you resume a reader
+whose connection may be gone.
 
 ## Streams
 
@@ -105,9 +198,35 @@ fwrite($client, 'ping');
 $loop->run();
 ```
 
-Several callbacks may watch one stream. `stream_select()` cannot watch a
-descriptor numbered 1024 or above on most builds; ADR-010 explains the
-choice.
+Several callbacks may watch one stream.
+
+`stream_select()` cannot watch a stream without a descriptor, such as
+`php://memory`, a stream with a filter (`stream_filter_append()`), nor a descriptor
+numbered `FD_SETSIZE` or above, which is 1024 on most builds
+([ADR-010](docs/adr/ADR-010-native-adapter-only.md)). The loop refuses such a stream
+with `InvalidStreamException` (2200) when you register it, and goes on with the
+others. Do not add a filter to a stream that is already watched: its callbacks would
+not run any more.
+A server that takes connections from outside closes the one that was refused:
+
+```php
+// illustrative — $listener is your server socket, $serve reads and answers a connection
+use KaririCode\EventLoop\Exception\InvalidStreamException;
+
+$loop->onReadable($listener, static function ($listener) use ($loop, $serve): void {
+    $connection = stream_socket_accept($listener, 0);
+
+    if ($connection === false) {
+        return;
+    }
+
+    try {
+        $loop->onReadable($connection, $serve);
+    } catch (InvalidStreamException) {
+        fclose($connection); // one too many: the others are still served
+    }
+});
+```
 
 ## Signals
 
@@ -147,9 +266,10 @@ $loop->run();
 ```
 
 A suspension is single-use; one settled before `suspend()` returns at
-once. Code inside a loop callback suspends from a fiber: a suspension in
-{main} cannot run the loop from inside it (2002), and one the loop can no
-longer resume throws instead of returning null (2003).
+once. Code inside a loop callback starts a fiber and suspends there: a callback
+that calls `suspend()` directly would stop the loop it waits for, so it is
+refused (2002). A suspension the loop can no longer resume throws instead of
+returning null (2003).
 
 ## Cancellation
 
@@ -199,13 +319,19 @@ $metrics->snapshot()->gauges['eventloop.timer.active']; // 1
 The bridge writes the gauges `eventloop.timer.active`,
 `eventloop.stream.active` and `eventloop.signal.active` and the counters
 `eventloop.callback.registered` and `eventloop.run.started`, counting what
-is registered through it (ADR-012).
+is registered through it (ADR-012). A stream callback that the loop cancelled
+because its stream was closed stays in `eventloop.stream.active` until you
+`cancel()` it through the bridge.
 
 ## Limits
 
-- The native adapter is built on `stream_select()`, which cannot watch a descriptor numbered `FD_SETSIZE` or above (1024 on most builds) ([ADR-010](docs/adr/ADR-010-native-adapter-only.md)).
+- Callbacks run one at a time in one thread. One that blocks or never returns stops the loop: the package has no time limit for a callback.
+- While it waits, the loop wakes about every 50 ms, and a signal that arrives just before a wait is seen within that time ([ADR-006](docs/adr/ADR-006-signals-eintr-error-handler.md)).
+- One process serves at most about a thousand connections: the native adapter is built on `stream_select()`, which cannot watch a descriptor numbered `FD_SETSIZE` or above (1024 on most builds). The loop refuses the stream beyond it (2200), and you close that connection ([Streams](#streams), [ADR-010](docs/adr/ADR-010-native-adapter-only.md)).
 - Signals need ext-pcntl; a daemon that only waits for signals sleeps between ticks ([ADR-006](docs/adr/ADR-006-signals-eintr-error-handler.md)).
 - Cancellation is cooperative: callers must `dispose()` composites built on long-lived tokens ([ADR-004](docs/adr/ADR-004-cooperative-cancellation.md)).
+- A cancelled timer lets go of its callback at once, but about 300 bytes stay until its time would have come. A process that sets and cancels many long timeouts keeps them for each one.
+- The value that `FiberLocal` has outside fibers stays until `clear()`: a worker that handles one request after the other there must call it between them, or the next request reads the value of the last one.
 - ReactPHP code needs an adapter of its own; Revolt code keeps its method names but not its callback signatures ([ADR-011](docs/adr/ADR-011-one-name-per-operation.md)).
 
 ## Errors
@@ -222,12 +348,12 @@ of the block: a timeout is caught as a cancellation.
 |---|---|---|---|
 | 2000 | `SuspensionResumedTwiceException` (Configuration) | `resumed` | a suspension is resumed twice |
 | 2001 | `SuspensionReusedException` (Configuration) | `suspendedAgain` | a suspension is suspended again or reused |
-| 2002 | `MainSuspendedWhileRunningException` (Configuration) | `fromACallback` | `suspend()` in {main} from inside a loop callback |
+| 2002 | `MainSuspendedWhileRunningException` (Configuration) | `fromACallback` | a loop callback calls `suspend()` directly, not in a fiber of its own |
 | 2003 | `LoopEndedWhileSuspendedException` (Configuration) | `beforeResume` | the loop stopped before a {main} suspension was resumed |
-| 2004 | `RunWhileRunningException` (Configuration) | `notReentrant` | `run()` while the loop runs |
+| 2004 | `RunWhileRunningException` (Configuration) | `notReentrant` | `run()` before the running one has returned, also after `stop()` |
 | 2050 | `UnknownCallbackException` (NotFound) | `notRegistered` | `enable()` or `reference()` with an unknown id; the id is `$callbackId` |
 | 2100 | `InvalidDelayException` (Configuration) | `notFiniteOrNegative` | a negative, infinite or NAN time |
-| 2200 | `InvalidStreamException` (Configuration) | `notAnOpenStream` | not an open stream |
+| 2200 | `InvalidStreamException` (Configuration) | `notAnOpenStream`, `notSelectable` | not an open stream, or one that `stream_select()` cannot watch |
 | 2300 | `SignalsUnavailableException` (Configuration) | `noPcntl` | a signal watcher without ext-pcntl |
 | 2301 | `SignalNotCatchableException` (Configuration) | `onThisPlatform` | SIGKILL, SIGSTOP or an out-of-range signal; the signal is `$signal` |
 | 2400 | `OperationCancelledException` (Runtime) | `onRequest` | a cancellation source was cancelled; the reason is `$reason` |
@@ -239,16 +365,20 @@ the caller gave (Specification E-047): what varies is typed data on the
 failure. The 5.x named constructors map one to one to the table above, and
 `CancelledException::cancelled($reason)` is
 `OperationCancelledException::onRequest($reason)`. Without an error
-handler, a callback's exception leaves `run()`; `handleErrorsWith($handler)`
-sends it to `$handler` instead.
+handler, a callback's exception leaves `run()`: the other callbacks stay
+registered, a repeat that threw runs again after its interval, and the next
+`run()` goes on with them. `handleErrorsWith($handler)` sends the exception to
+`$handler` instead and the loop does not stop; use it in a long-running process.
 
 ## Conformance
 
-This revision declares KaririCode Specification 4.8.1, ARFA 1.3 level 1 and ASVS 5.0 level 1 (`composer.json`, `extra.kariricode`). Its quality record, measured on the CI run of the revision, is [QD-V480-COMPLIANCE](docs/quality/QD-V480-COMPLIANCE.md); the records of earlier versions stay in [docs/quality](docs/quality).
+This revision declares KaririCode Specification 4.11.0, ARFA 1.3 level 1 and ASVS 5.0 level 1 (`composer.json`, `extra.kariricode`). Its quality record is [QD-V4110-COMPLIANCE](docs/quality/QD-V4110-COMPLIANCE.md).
+
+The records of earlier versions stay in [docs/quality](docs/quality).
 
 | Standard | Declared in `composer.json` |
 |---|---|
-| KaririCode Specification | 4.8.1 |
+| KaririCode Specification | 4.11.0 |
 | ARFA | 1.3, level 1 |
 | OWASP ASVS | 5.0, level 1 |
 | Error codes | EL 2000–2499 |
@@ -258,15 +388,20 @@ The ASVS 5.0 requirements, one by one, with the tests behind them:
 
 ## Compatibility
 
-The 34 public types tagged `@api` are covered: within 6.x, a release does not remove or rename a type, a public method, a public property, a constant or an enum case, and does not change a signature in a way that breaks a caller (KaririCode Specification 4.8 §32.3). The 3 types tagged `@internal` are implementation: other packages do not use them, and they may change in any release. Message texts, performance and cache or serialized formats are not part of the promise.
+The 34 public types tagged `@api` are covered: within 6.x, a release does not remove or rename a type, a public method, a public property, a constant or an enum case, and does not change a signature in a way that breaks a caller (KaririCode Specification 4.11.0 §32.3). The 3 types tagged `@internal` are implementation: other packages do not use them, and they may change in any release. Message texts, performance and cache or serialized formats are not part of the promise.
 
 ## Development
 
+The tools come from
+[KaririCode Devkit](https://github.com/KaririCode-PHP/devkit) (`kcode`).
+Install once the release that [ci.yml](.github/workflows/ci.yml) pins by version
+and SHA-256, then run the commands below.
+
 ```bash
 composer install
-kcode init          # KaririCode Devkit 1.9.0: installs the pinned toolchain into .kcode/
+kcode init          # installs the toolchain pinned in devkit.php into .kcode/
 composer check      # style, PHPStan (max), Psalm (1), complexity, tests, mutation
-composer security   # composer audit (runtime and toolchain), secret scan
+composer security   # composer audit (runtime and toolchain), secret scan, fail-closed tests
 ```
 
 ## Documentation
@@ -287,6 +422,7 @@ composer security   # composer audit (runtime and toolchain), secret scan
 | [ADR-011](docs/adr/ADR-011-one-name-per-operation.md) | one name per operation |
 | [ADR-012](docs/adr/ADR-012-metrics-through-async-primitives.md) | metrics through kariricode/async-primitives |
 | [ADR-013](docs/adr/ADR-013-one-class-per-failure.md) | one final class per failure, typed data instead of text |
+| [QD-V4110-COMPLIANCE](docs/quality/QD-V4110-COMPLIANCE.md) | the gates of Specification 4.11.0, measured |
 | [QD-V480-COMPLIANCE](docs/quality/QD-V480-COMPLIANCE.md) | the gates of Specification 4.8.1, measured |
 | [QD-V460-COMPLIANCE](docs/quality/QD-V460-COMPLIANCE.md) | the gates of Specification 4.6.0, measured |
 | [Quality report](docs/quality/QD-V433-COMPLIANCE.md) | Spec V4.3.3 gates and deviations |

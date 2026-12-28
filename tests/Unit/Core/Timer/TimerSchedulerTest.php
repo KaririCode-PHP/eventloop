@@ -9,6 +9,7 @@ use KaririCode\EventLoop\Core\Timer\TimerScheduler;
 use KaririCode\EventLoop\Exception\LoopMisuseException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -116,6 +117,54 @@ final class TimerSchedulerTest extends TestCase
     }
 
     #[Test]
+    public function aCancelledTimerLetsGoOfItsCallbackAtOnce(): void
+    {
+        $timers = new TimerScheduler();
+        $request = new \stdClass();
+        $held = \WeakReference::create($request);
+        $ids = [
+            $timers->addTimer(3600.0, static fn(): \stdClass => $request),
+            $timers->addPeriodicTimer(3600.0, static fn(): \stdClass => $request),
+        ];
+        unset($request);
+        self::assertNotNull($held->get(), 'a live timer keeps what its callback uses');
+
+        array_map($timers->cancel(...), $ids);
+
+        self::assertNull($held->get(), 'an hour before its due time');
+    }
+
+    /** @return iterable<string, array{float}> */
+    public static function farDelays(): iterable
+    {
+        yield 'more microseconds than an integer holds' => [1e13];
+        yield 'more seconds than any clock reaches' => [1e300];
+        yield 'the largest float' => [PHP_FLOAT_MAX];
+    }
+
+    #[DataProvider('farDelays')]
+    #[Test]
+    public function aTimerFarInTheFutureDoesNotHoldBackTheOthers(float $seconds): void
+    {
+        $timers = new TimerScheduler();
+        $order = [];
+        $timers->addTimer($seconds, static function () use (&$order): void {
+            $order[] = 'far';
+        });
+        $timers->addTimer(0.01, static function () use (&$order): void {
+            $order[] = 'near';
+        });
+
+        $delay = $timers->nextFireDelay(TimerScheduler::now());
+
+        self::assertNotNull($delay);
+        self::assertLessThanOrEqual(0.01, $delay, 'the loop waits for the near one');
+        self::assertSame(1, $timers->tick(TimerScheduler::now() + 1.0));
+        self::assertSame(['near'], $order);
+        self::assertCount(1, $timers);
+    }
+
+    #[Test]
     public function aPeriodicTimerCanCancelItselfFromItsCallback(): void
     {
         $timers = new TimerScheduler();
@@ -131,6 +180,58 @@ final class TimerSchedulerTest extends TestCase
 
         self::assertSame(1, $fired);
         self::assertTrue($timers->isEmpty());
+    }
+
+    #[Test]
+    public function aPeriodicTimerThatThrowsIsScheduledAgain(): void
+    {
+        $timers = new TimerScheduler();
+        $fired = [];
+        $timers->addPeriodicTimer(1.0, static function () use (&$fired): void {
+            $fired[] = 'before';
+        });
+        $timers->addPeriodicTimer(1.0, static function () use (&$fired): never {
+            $fired[] = 'fails';
+
+            throw new \RuntimeException('mail server down');
+        });
+        $timers->addTimer(1.0, static function () use (&$fired): void {
+            $fired[] = 'after';
+        });
+        $now = TimerScheduler::now() + 1.5;
+
+        try {
+            $timers->tick($now);
+            self::fail('the exception leaves the tick');
+        } catch (\RuntimeException) {
+        }
+
+        self::assertSame(['before', 'fails'], $fired);
+        self::assertSame(1, $timers->tick($now), 'the one the exception kept from running is still due');
+        self::assertSame(['before', 'fails', 'after'], $fired);
+        self::assertEqualsWithDelta(1.0, $timers->nextFireDelay($now), 0.001, 'one interval after the tick that failed');
+        self::assertCount(2, $timers);
+    }
+
+    #[Test]
+    public function aPeriodicTimerThatCancelsItselfThenThrowsStaysCancelled(): void
+    {
+        $timers = new TimerScheduler();
+        $id = '';
+        $id = $timers->addPeriodicTimer(0.0, static function () use (&$id, $timers): never {
+            $timers->cancel($id);
+
+            throw new \RuntimeException('mail server down');
+        });
+
+        try {
+            $timers->tick(TimerScheduler::now() + 1.0);
+            self::fail('the exception leaves the tick');
+        } catch (\RuntimeException) {
+        }
+
+        self::assertTrue($timers->isEmpty());
+        self::assertNull($timers->nextFireDelay(TimerScheduler::now()));
     }
 
     #[Test]
@@ -189,6 +290,7 @@ final class TimerSchedulerTest extends TestCase
     }
 
     #[DataProvider('invalidDelays')]
+    #[Group('fail-closed')]
     #[Test]
     public function aDelayMustBeAFiniteNumberOfSecondsZeroOrMore(float $seconds): void
     {

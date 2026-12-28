@@ -8,6 +8,7 @@ use KaririCode\EventLoop\Core\Fiber\Suspension;
 use KaririCode\EventLoop\Exception\LoopMisuseException;
 use KaririCode\EventLoop\LoopDriver;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -66,6 +67,19 @@ final class SuspensionTest extends TestCase
     }
 
     #[Test]
+    public function aLoopThatDoesNotSayWhereItRunsLeavesAFiberUnchecked(): void
+    {
+        $nothing = static function (): void {};
+        $suspension = new Suspension(runLoop: $nothing, stopLoop: $nothing, loopIsRunning: static fn(): bool => true);
+        $fiber = new \Fiber(static fn(): mixed => $suspension->suspend());
+
+        $fiber->start();
+        $suspension->resume('approved');
+
+        self::assertSame('approved', $fiber->getReturn());
+    }
+
+    #[Test]
     public function inAFiberAThrowArrivesAtTheSuspendPoint(): void
     {
         $loop = new LoopDriver();
@@ -104,6 +118,7 @@ final class SuspensionTest extends TestCase
         $thrown->suspend();
     }
 
+    #[Group('fail-closed')]
     #[Test]
     public function resumingTwiceIsMisuse(): void
     {
@@ -120,6 +135,7 @@ final class SuspensionTest extends TestCase
         }
     }
 
+    #[Group('fail-closed')]
     #[Test]
     public function aSuspensionServesOneWait(): void
     {
@@ -132,6 +148,7 @@ final class SuspensionTest extends TestCase
         $suspension->suspend();
     }
 
+    #[Group('fail-closed')]
     #[Test]
     public function suspendingASuspendedOneFromAnotherFiberIsMisuse(): void
     {
@@ -156,6 +173,7 @@ final class SuspensionTest extends TestCase
         self::assertTrue($first->isTerminated());
     }
 
+    #[Group('fail-closed')]
     #[Test]
     public function mainCannotSuspendFromInsideARunningLoop(): void
     {
@@ -174,6 +192,7 @@ final class SuspensionTest extends TestCase
         self::assertSame(2002, $caught);
     }
 
+    #[Group('fail-closed')]
     #[Test]
     public function theLoopEndingBeforeResumeIsReported(): void
     {
@@ -189,6 +208,32 @@ final class SuspensionTest extends TestCase
         }
 
         self::assertFalse($suspension->isSuspended());
+    }
+
+    #[Test]
+    public function aWaitAnExceptionEndedNoLongerStopsTheLoop(): void
+    {
+        $loop = new LoopDriver();
+        $suspension = $loop->createSuspension();
+        $loop->defer(static fn(): never => throw new \RuntimeException('mail server down'));
+
+        try {
+            $suspension->suspend();
+            self::fail('the exception of the callback leaves suspend()');
+        } catch (\RuntimeException) {
+        }
+
+        $ran = [];
+        $loop->defer(static function () use ($suspension, &$ran): void {
+            $ran[] = 'late resume';
+            $suspension->resume('nobody waits');
+        });
+        $loop->delay(0.01, static function () use (&$ran): void {
+            $ran[] = 'other work';
+        });
+        $loop->run();
+
+        self::assertSame(['late resume', 'other work'], $ran, 'run() goes on until nothing is left');
     }
 
     #[Test]

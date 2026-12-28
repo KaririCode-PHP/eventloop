@@ -1,7 +1,7 @@
 # SPEC-001 — Event Loop Contract
 
-**Version:** 4.2.0
-**Date:** 2026-11-27
+**Version:** 6.x
+**Date:** 2026-12-28
 **Status:** Normative
 **Implements:** ARFA 1.3 P4 (Protocol Agnosticism); ADR-001 to ADR-004,
 ADR-006 to ADR-008, ADR-010 to ADR-013
@@ -57,15 +57,17 @@ The public API is every type and member not marked `@internal`.
 ## 3. Lifecycle
 
 - `run()` MUST throw `RunWhileRunningException` 2004 when the loop is already
-  running; it is not reentrant.
+  running; it is not reentrant. After `stop()` the loop is running until `run()`
+  has returned.
 - Each iteration of `run()` drains the microtasks, runs one adapter tick
-  (§9) with a wait of at most 50 ms, and cancels the callbacks of watched
-  streams that were closed. `run()` returns when no callback is both enabled
+  (§9) with a wait of at most 50 ms, and cancels the callbacks of streams that
+  were closed. `run()` returns when no callback is both enabled
   and referenced and no microtask is queued, or after `stop()`.
 - With nothing registered, `run()` MUST return without waiting.
 - Microtasks queued before `run()` returns MUST run before it returns.
 - `stop()` ends `run()` once the current tick is over; the rest of that tick
-  still runs. Called when the loop is not running, it does nothing.
+  still runs, but MUST NOT wait any more. Called when the loop is not running, it
+  does nothing.
 - `isRunning()` is true from the start of `run()` until it returns.
 
 ## 4. Timers
@@ -76,11 +78,15 @@ The public API is every type and member not marked `@internal`.
   `InvalidDelayException` 2100 and leave nothing registered.
 - Times are measured on the monotonic clock (`hrtime()`); a change of the
   wall clock MUST NOT move a timer.
+- A finite time has no upper limit, and a timer that is far away MUST NOT hold
+  back the others.
 - Timers fire in due order and, for the same due time, in the order they
   were scheduled. A periodic timer fires at most once per tick; with
   interval 0 it fires once per tick.
 - A delay MUST be unregistered before its callback runs: `cancel()` of its
   own id inside the callback is a no-op.
+- `cancel()` MUST let go of the callback of a timer at once, not when the timer
+  would have been due.
 - Timer callbacks receive no arguments.
 
 ## 5. Deferred callbacks and microtasks
@@ -103,15 +109,18 @@ The public API is every type and member not marked `@internal`.
   blocking. Both MUST refuse a value that is not an open stream resource
   with `InvalidStreamException` 2200 and leave nothing registered.
 - Several callbacks MAY watch one stream; each has its own id.
-- A watched stream that is closed has its callbacks cancelled at the end of
-  the tick in which the loop sees it closed. A callback is never called with
-  a closed stream.
+- A stream that is closed has its callbacks cancelled at the end of the tick in
+  which the loop sees it closed, the disabled ones too. A callback is never
+  called with a closed stream.
 - `enable()` of a stream callback whose stream was closed while it was
-  disabled MUST throw `InvalidStreamException` 2200; the callback stays
-  disabled.
+  disabled MUST throw `InvalidStreamException` 2200 until that tick, and
+  `UnknownCallbackException` 2050 after it.
 - Within one tick, readable callbacks run before writable ones.
-- The native adapter cannot watch descriptors numbered at or above
-  FD_SETSIZE (1024 on most builds) — a `stream_select()` limit (ADR-010).
+- The native adapter cannot watch a stream without a descriptor, nor one whose
+  descriptor is numbered at or above FD_SETSIZE (1024 on most builds) — a
+  `stream_select()` limit (ADR-010). `onReadable()`, `onWritable()` and
+  `enable()` MUST refuse such a stream with `InvalidStreamException` 2200; the
+  streams already watched are still served.
 
 ## 7. Signals
 
@@ -162,7 +171,16 @@ The native adapter's `tick($maxWait)` runs, in this order:
 5. the pending signals again.
 
 `stream_select()` runs under a scoped error handler instead of `@`; an
-interrupted select ends the wait and is not retried (ADR-006).
+interrupted select ends the wait and is not retried (ADR-006). A select that
+fails without a signal MUST NOT be taken for an interrupted one: the tick, and
+so `run()`, throws `InvalidStreamException` 2200, and the caller cancels the
+callbacks of that stream before the next `run()`.
+
+An exception of a callback leaves the tick (§14) and MUST NOT lose another
+callback: the deferred callbacks it kept from running stay queued ahead of
+newer ones, the timers stay due, the signal callbacks receive their signal in
+the next tick, and a ready stream is reported again. A periodic timer that
+threw fires again after its interval.
 
 ## 10. Fibers
 
@@ -174,6 +192,9 @@ interrupted select ends the wait and is not retried (ADR-006).
 |---|---|---|
 | a fiber | parks the fiber | continues the fiber at once, inside the caller |
 | {main} | runs the loop until resumed | stops the loop; `suspend()` returns or throws |
+
+When an exception of a callback ends the run inside `suspend()`, it leaves
+`suspend()`, and a later `resume()` or `throw()` does not stop the loop.
 
 ### 10.2 States
 
@@ -187,7 +208,7 @@ or throws at once.
 |---|---|
 | `resume()` or `throw()` on a settled suspension | 2000 |
 | `suspend()` on a suspension that is suspended or was used | 2001 |
-| `suspend()` in {main} from inside a loop callback | 2002 |
+| `suspend()` called directly by a loop callback, in {main} or in the fiber that runs the loop | 2002 |
 | the loop stops before a {main} suspension is settled | 2003 |
 
 ### 10.4 FiberLocal
@@ -196,7 +217,7 @@ or throws at once.
 {main}. `current()` returns it, calling the initializer on first access in
 that fiber; `assign()` replaces it; `isInitialized()` tells whether it is
 set; `clear()` forgets it. Values are held in a `WeakMap` keyed by fiber and
-go when the fiber does.
+go when the fiber does; the value of {main} stays until `clear()`.
 
 ## 11. Cancellation
 
@@ -219,8 +240,8 @@ go when the fiber does.
 ## 12. Adapter SPI
 
 A `LoopAdapter` has a `$name`, a `tick(float $maxWait): void` that runs one
-tick as in §9, and `enqueueTick(callable)`, which queues a callback for the
-next tick. `LoopBackend` pairs an adapter with the `TimerScheduler`,
+tick as in §9, exceptions included, and `enqueueTick(callable)`, which queues
+a callback for the next tick. `LoopBackend` pairs an adapter with the `TimerScheduler`,
 `StreamWatcher` and `SignalWatcher` it drives; `new LoopDriver($backend)`
 registers callbacks on those same watchers. `LoopBackend::native()` builds
 the native adapter. Other adapters belong in their own packages (ADR-010).
@@ -251,7 +272,9 @@ the caller gave; what varies is typed data on the failure (ADR-013,
 their blocks. Without
 an error handler (`handleErrorsWith()`), an exception thrown by a callback
 leaves `run()`; with one, the handler receives it and the loop goes on, and
-an exception the handler throws leaves `run()`.
+an exception the handler throws leaves `run()`. After an exception left it,
+`run()` MAY be called again: it goes on with the callbacks still registered and
+returns when none is left (§3).
 
 ## 15. Process model
 

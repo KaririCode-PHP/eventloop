@@ -26,8 +26,20 @@ use KaririCode\Exception\RuntimeException;
  *
  * Example:
  *
- *     $source->cancel('user closed the tab');
- *     $source->token->throwIfCancelled();   // OperationCancelledException 2400
+ * ```php
+ * use KaririCode\EventLoop\Core\Cancellation\CancellationSource;
+ * use KaririCode\EventLoop\Exception\OperationCancelledException;
+ *
+ * $source = new CancellationSource();
+ * $source->cancel('user closed the tab');
+ * try {
+ *     $source->token->throwIfCancelled();
+ * } catch (OperationCancelledException $e) {
+ *     $refused = $e->reason;
+ * }
+ * assert(isset($refused));
+ * assert($refused === 'user closed the tab');
+ * ```
  *
  * References: KaririCode Specification 4.8.1 §8.4, E-047, E-073, E-074;
  * ADR-004 (Cooperative Cancellation System); ADR-008, ADR-013.

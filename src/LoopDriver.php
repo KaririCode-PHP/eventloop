@@ -10,6 +10,7 @@ use KaririCode\EventLoop\Core\Adapter\LoopBackend;
 use KaririCode\EventLoop\Core\Callback\CallbackEntry;
 use KaririCode\EventLoop\Core\Callback\CallbackRegistry;
 use KaririCode\EventLoop\Core\Callback\CallbackType;
+use KaririCode\EventLoop\Core\Fiber\FiberLocal;
 use KaririCode\EventLoop\Core\Fiber\Suspension;
 use KaririCode\EventLoop\Core\Signal\SignalWatcher;
 use KaririCode\EventLoop\Core\Stream\StreamWatcher;
@@ -17,8 +18,9 @@ use KaririCode\EventLoop\Core\Timer\TimerScheduler;
 use KaririCode\EventLoop\Exception\RunWhileRunningException;
 
 /**
- * The EventLoop: a callback registry over a timer scheduler, stream and
- * signal watchers and an adapter that waits for I/O. Every registration is
+ * Lets one process wait for many timers, streams and signals at once and
+ * runs each callback when its moment comes. It is a callback registry over a
+ * timer scheduler, stream and signal watchers and an adapter that waits for I/O. Every registration is
  * an entry in the registry; arming puts it on its watcher, disarming takes
  * it off, so disable() stops a callback from running at all and enable()
  * puts it back (a delay with its full delay again). run() ticks the adapter
@@ -28,13 +30,15 @@ use KaririCode\EventLoop\Exception\RunWhileRunningException;
  * (application code depends on the EventLoop contract only).
  *
  * Preconditions: times are in seconds, finite and 0 or more. run() is not
- * reentrant (LoopMisuseException 2004 from a callback); it returns once no
- * referenced, enabled callback is left or stop() is called. Without an
+ * reentrant: a callback that calls it gets LoopMisuseException 2004, also
+ * after stop(), until run() has returned. It returns once no referenced,
+ * enabled callback is left or stop() is called. Without an
  * error handler a callback's exception leaves run(); microtasks queued
- * before it still run. A watched stream that is closed has its callbacks
- * cancelled at the next tick. cancel(), disable() and unreference() ignore
- * an unknown id; enable() and reference() throw UnknownCallbackException
- * (2050) for one.
+ * before it still run, and the next run() goes on with the callbacks that
+ * were due. A stream that is closed has its callbacks cancelled at the
+ * next tick, the disabled ones too. cancel(), disable() and unreference()
+ * ignore an unknown id; enable() and reference() throw
+ * UnknownCallbackException (2050) for one.
  *
  * Thread-safety: one driver per process or worker, driven from one thread;
  * nothing makes it process-wide (KaririCode Specification 4.8.1 §12,
@@ -47,12 +51,20 @@ use KaririCode\EventLoop\Exception\RunWhileRunningException;
  *
  * Example:
  *
- *     use KaririCode\EventLoop\LoopDriver;
+ * ```php
+ * use KaririCode\EventLoop\LoopDriver;
  *
- *     $loop = new LoopDriver(); // the native adapter on stream_select
- *     $loop->handleErrorsWith(static fn (\Throwable $error) => $logger->error($error->getMessage()));
- *     $loop->delay(0.5, static fn () => print "done\n");
- *     $loop->run();
+ * $loop = new LoopDriver();   // the native adapter, on stream_select()
+ * $failures = [];
+ * $loop->handleErrorsWith(static function (Throwable $error) use (&$failures): void {
+ *     $failures[] = $error->getMessage();
+ * });
+ * $loop->defer(static fn () => throw new RuntimeException('mail server down'));
+ * $loop->delay(0.01, static fn () => null);
+ * $loop->run();   // one failing callback does not stop the others
+ *
+ * assert($failures === ['mail server down'] && $loop->activeTimerCount === 0);
+ * ```
  *
  * References: ADR-001 (Composition-Based Loop Architecture); ADR-002
  * (Unified Callback Registry); ADR-003 (Fiber-Based Suspension API); ADR-006
@@ -82,6 +94,12 @@ final class LoopDriver implements EventLoop
 
     private bool $running = false;
 
+    /** Whether stop() was called since run() began */
+    private bool $stopped = false;
+
+    /** Has a value in the fiber, or in {main}, that run() was called in, until it returns */
+    private readonly FiberLocal $loopRunsHere;
+
     /**
      * First in, first out without renumbering on each dequeue (KC-PERF-003).
      *
@@ -96,7 +114,7 @@ final class LoopDriver implements EventLoop
     /** @var array<string, float> Delay or interval of each timer callback */
     private array $seconds = [];
 
-    /** @var array<string, resource> Stream of each stream callback */
+    /** @var array<string, resource|closed-resource> Stream of each stream callback */
     private array $streamOf = [];
 
     /** @var array<string, int> Signal of each signal callback */
@@ -121,6 +139,7 @@ final class LoopDriver implements EventLoop
         $this->streams = $backend->streams;
         $this->signals = $backend->signals;
         $this->registry = new CallbackRegistry();
+        $this->loopRunsHere = new FiberLocal();
         $this->microtasks = new \SplQueue();
     }
 
@@ -134,28 +153,30 @@ final class LoopDriver implements EventLoop
         }
 
         $this->running = true;
+        $this->loopRunsHere->assign(true);
 
         try {
-            while ($this->isRunning()) { // a callback may have called stop()
+            do {
                 $this->drainMicrotasks();
-                $this->adapter->tick(self::TICK_TIMEOUT);
+                $this->adapter->tick($this->stopped ? 0.0 : self::TICK_TIMEOUT); // a microtask may have called stop()
                 $this->cancelClosedStreams();
-
                 // An unreferenced or disabled callback keeps the adapter busy, not the loop alive
-                if (!$this->registry->hasActiveWork() && $this->microtasks->isEmpty()) {
-                    break;
-                }
-            }
+            } while (!$this->stopped && ($this->registry->hasActiveWork() || !$this->microtasks->isEmpty()));
             // Every callback drains the microtasks it queued (invoke()), so none is left here
         } finally {
             $this->running = false;
+            $this->stopped = false;
+            $this->loopRunsHere->clear();
         }
     }
 
     #[\Override]
     public function stop(): void
     {
-        $this->running = false;
+        if ($this->running && !$this->stopped) {
+            $this->stopped = true;
+            $this->adapter->enqueueTick(static fn(): null => null); // queued work ends the wait of the current tick
+        }
     }
 
     #[\Override]
@@ -279,7 +300,7 @@ final class LoopDriver implements EventLoop
     #[\Override]
     public function createSuspension(): Suspension
     {
-        return new Suspension(runLoop: $this->run(...), stopLoop: $this->stop(...), loopIsRunning: $this->isRunning(...));
+        return new Suspension(runLoop: $this->run(...), stopLoop: $this->stop(...), loopIsRunning: $this->isRunning(...), loopRunsHere: $this->loopRunsHere);
     }
 
     #[\Override]
@@ -376,10 +397,13 @@ final class LoopDriver implements EventLoop
         };
     }
 
+    /** The disabled ones too: nothing else would ever remove them. */
     private function cancelClosedStreams(): void
     {
-        foreach ($this->streams->closedKeys() as $callbackId) {
-            $this->cancel($callbackId);
+        foreach ($this->streamOf as $callbackId => $stream) {
+            if (!\is_resource($stream)) {
+                $this->cancel($callbackId);
+            }
         }
     }
 

@@ -17,11 +17,13 @@ use KaririCode\EventLoop\Exception\SuspensionReusedException;
  * once.
  *
  * Preconditions: one suspension per wait: settling it twice, or suspending
- * it again, throws LoopMisuseException (2000, 2001). In {main}, suspend()
- * runs the loop, so it must not be called from a loop callback (2002), and
- * the loop must not run out of work before the suspension is settled
- * (2003); inside a fiber, the fiber is parked and the caller's loop goes
- * on.
+ * it again, throws LoopMisuseException (2000, 2001). A loop callback waits in
+ * a fiber of its own: suspend() called directly by one, in the {main} or the
+ * fiber that runs the loop, would stop the loop it waits for and throws 2002.
+ * In {main}, suspend() runs the loop, which must not run out of work before
+ * the suspension is settled (2003); an exception of a callback leaves
+ * suspend() as it leaves run(). Inside a fiber, the fiber is parked and the
+ * caller's loop goes on.
  *
  * Thread-safety: bound to the fiber that suspends and to its loop.
  *
@@ -31,9 +33,15 @@ use KaririCode\EventLoop\Exception\SuspensionReusedException;
  *
  * Example:
  *
- *     $suspension = $loop->createSuspension();
- *     $loop->delay(1.0, static fn () => $suspension->resume('done'));
- *     $result = $suspension->suspend(); // runs the loop until resume(): 'done'
+ * ```php
+ * use KaririCode\EventLoop\LoopDriver;
+ *
+ * $loop = new LoopDriver();
+ * $suspension = $loop->createSuspension();
+ * $loop->delay(0.01, static fn () => $suspension->resume('payment approved'));
+ *
+ * assert($suspension->suspend() === 'payment approved');   // runs the loop until resume()
+ * ```
  *
  * References: ADR-003 (Fiber-Based Suspension API); ADR-004 (Cooperative
  * Cancellation System); PHP manual, Fibers.
@@ -66,11 +74,13 @@ final class Suspension
      * @param \Closure(): void $runLoop       runs the loop when {main} suspends
      * @param \Closure(): void $stopLoop      stops it when {main} is resumed
      * @param \Closure(): bool $loopIsRunning whether a callback is calling suspend() in {main}
+     * @param FiberLocal|null  $loopRunsHere  has a value in the fiber the loop runs in, until it returns; null leaves a wait there unchecked
      */
     public function __construct(
         private readonly \Closure $runLoop,
         private readonly \Closure $stopLoop,
         private readonly \Closure $loopIsRunning,
+        private readonly ?FiberLocal $loopRunsHere = null,
     ) {}
 
     /**
@@ -91,9 +101,10 @@ final class Suspension
         }
 
         $fiber = \Fiber::getCurrent();
+        $calledBack = $fiber === null ? ($this->loopIsRunning)() : $this->loopRunsHere?->isInitialized();
 
-        if ($fiber === null && ($this->loopIsRunning)()) {
-            throw MainSuspendedWhileRunningException::fromACallback();
+        if ($calledBack === true) {
+            throw MainSuspendedWhileRunningException::fromACallback(); // the loop would stop with the wait
         }
 
         $this->state = self::SUSPENDED;
@@ -105,7 +116,12 @@ final class Suspension
             \Fiber::suspend();
         } else {
             $this->wake = $this->stopLoop;
-            ($this->runLoop)();
+
+            try {
+                ($this->runLoop)();
+            } finally {
+                $this->wake = null; // {main} waits no longer: a late resume() must not stop another run()
+            }
         }
 
         // Still suspended: the loop stopped without resume() or throw()

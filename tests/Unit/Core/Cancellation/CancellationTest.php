@@ -14,6 +14,7 @@ use KaririCode\EventLoop\Exception\LoopMisuseException;
 use KaririCode\EventLoop\Exception\OperationCancelledException;
 use KaririCode\EventLoop\LoopDriver;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -175,6 +176,7 @@ final class CancellationTest extends TestCase
         self::assertFalse($composite->token->isCancelled(), 'no listener of the composite was left on the long-lived token');
     }
 
+    #[Group('fail-closed')]
     #[Test]
     public function aCompositeNeedsTwoTokens(): void
     {
@@ -235,6 +237,7 @@ final class CancellationTest extends TestCase
         self::assertFalse($timeout->token->isCancelled());
     }
 
+    #[Group('fail-closed')]
     #[Test]
     public function aTimeoutMustBeAValidDelay(): void
     {
