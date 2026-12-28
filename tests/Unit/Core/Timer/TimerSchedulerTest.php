@@ -9,6 +9,7 @@ use KaririCode\EventLoop\Core\Timer\TimerScheduler;
 use KaririCode\EventLoop\Exception\LoopMisuseException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -241,6 +242,7 @@ final class TimerSchedulerTest extends TestCase
     }
 
     #[DataProvider('invalidDelays')]
+    #[Group('fail-closed')]
     #[Test]
     public function aDelayMustBeAFiniteNumberOfSecondsZeroOrMore(float $seconds): void
     {

@@ -7,6 +7,7 @@ namespace KaririCode\EventLoop\Tests\Unit\Exception;
 use KaririCode\Contract\Exception\Configuration;
 use KaririCode\Contract\Exception\NotFound;
 use KaririCode\Contract\Exception\Runtime;
+use KaririCode\EventLoop\Core\Cancellation\CancellationSource;
 use KaririCode\EventLoop\Exception\CancelledException;
 use KaririCode\EventLoop\Exception\CompositeTooSmallException;
 use KaririCode\EventLoop\Exception\EventLoopCode;
@@ -24,9 +25,11 @@ use KaririCode\EventLoop\Exception\SuspensionResumedTwiceException;
 use KaririCode\EventLoop\Exception\SuspensionReusedException;
 use KaririCode\EventLoop\Exception\UnknownCallbackException;
 use KaririCode\EventLoop\Exception\UnsupportedSignalException;
+use KaririCode\EventLoop\LoopDriver;
 use KaririCode\Exception\CodeBlock;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -107,6 +110,25 @@ final class ExceptionCatalogueTest extends TestCase
         self::assertInstanceOf(CancelledException::class, OperationTimedOutException::after(1.0));
         self::assertInstanceOf(LoopMisuseException::class, InvalidDelayException::notFiniteOrNegative());
         self::assertInstanceOf(UnsupportedSignalException::class, SignalsUnavailableException::noPcntl());
+    }
+
+    #[Group('fail-closed')]
+    #[Test]
+    public function controlCharactersOfTheCallerNeverReachAMessage(): void
+    {
+        $hostile = "delay_1\r\nInjected: 1";
+        $source = new CancellationSource();
+        $source->cancel($hostile);
+        $loop = new LoopDriver();
+
+        foreach ([$source->token->throwIfCancelled(...), static fn() => $loop->enable($hostile)] as $refused) {
+            try {
+                $refused();
+                self::fail('refused');
+            } catch (OperationCancelledException|UnknownCallbackException $e) {
+                self::assertDoesNotMatchRegularExpression('/[[:cntrl:]]|Injected/', $e->getMessage());
+            }
+        }
     }
 
     #[Test]

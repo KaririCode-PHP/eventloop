@@ -17,6 +17,7 @@ use KaririCode\EventLoop\Exception\UnsupportedSignalException;
 use KaririCode\EventLoop\LoopDriver;
 use KaririCode\EventLoop\LoopFactory;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RequiresFunction;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -376,6 +377,7 @@ final class LoopDriverTest extends TestCase
         self::assertLessThan(1.0, (hrtime(true) - $started) / 1e9, 'the closed stream did not keep the loop alive');
     }
 
+    #[Group('fail-closed')]
     #[Test]
     public function aClosedStreamCannotBeEnabledAgain(): void
     {
@@ -396,6 +398,7 @@ final class LoopDriverTest extends TestCase
         $loop->cancel($id);
     }
 
+    #[Group('fail-closed')]
     #[Test]
     public function aRefusedRegistrationLeavesNothingBehind(): void
     {
@@ -446,6 +449,7 @@ final class LoopDriverTest extends TestCase
         self::assertSame(\SIG_DFL, pcntl_signal_get_handler(\SIGUSR1), 'the previous handler is back');
     }
 
+    #[Group('fail-closed')]
     #[RequiresFunction('pcntl_signal')]
     #[Test]
     public function anUncatchableSignalIsRefused(): void
@@ -663,6 +667,7 @@ final class LoopDriverTest extends TestCase
         self::assertTrue($fiber->isTerminated());
     }
 
+    #[Group('fail-closed')]
     #[Test]
     public function runIsNotReentrant(): void
     {

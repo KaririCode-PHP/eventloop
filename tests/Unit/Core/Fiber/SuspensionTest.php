@@ -8,6 +8,7 @@ use KaririCode\EventLoop\Core\Fiber\Suspension;
 use KaririCode\EventLoop\Exception\LoopMisuseException;
 use KaririCode\EventLoop\LoopDriver;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -104,6 +105,7 @@ final class SuspensionTest extends TestCase
         $thrown->suspend();
     }
 
+    #[Group('fail-closed')]
     #[Test]
     public function resumingTwiceIsMisuse(): void
     {
@@ -120,6 +122,7 @@ final class SuspensionTest extends TestCase
         }
     }
 
+    #[Group('fail-closed')]
     #[Test]
     public function aSuspensionServesOneWait(): void
     {
@@ -132,6 +135,7 @@ final class SuspensionTest extends TestCase
         $suspension->suspend();
     }
 
+    #[Group('fail-closed')]
     #[Test]
     public function suspendingASuspendedOneFromAnotherFiberIsMisuse(): void
     {
@@ -156,6 +160,7 @@ final class SuspensionTest extends TestCase
         self::assertTrue($first->isTerminated());
     }
 
+    #[Group('fail-closed')]
     #[Test]
     public function mainCannotSuspendFromInsideARunningLoop(): void
     {
@@ -174,6 +179,7 @@ final class SuspensionTest extends TestCase
         self::assertSame(2002, $caught);
     }
 
+    #[Group('fail-closed')]
     #[Test]
     public function theLoopEndingBeforeResumeIsReported(): void
     {

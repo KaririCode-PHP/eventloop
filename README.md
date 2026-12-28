@@ -367,7 +367,7 @@ and SHA-256, then run the commands below.
 composer install
 kcode init          # installs the toolchain pinned in devkit.php into .kcode/
 composer check      # style, PHPStan (max), Psalm (1), complexity, tests, mutation
-composer security   # composer audit (runtime and toolchain), secret scan
+composer security   # composer audit (runtime and toolchain), secret scan, fail-closed tests
 ```
 
 ## Documentation

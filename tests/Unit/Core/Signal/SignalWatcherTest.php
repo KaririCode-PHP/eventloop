@@ -7,6 +7,7 @@ namespace KaririCode\EventLoop\Tests\Unit\Core\Signal;
 use KaririCode\EventLoop\Core\Signal\SignalWatcher;
 use KaririCode\EventLoop\Exception\SignalNotCatchableException;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RequiresFunction;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -233,6 +234,7 @@ final class SignalWatcherTest extends TestCase
         self::assertSame(['replacement'], $calls);
     }
 
+    #[Group('fail-closed')]
     #[Test]
     public function uncatchableSignalsAreRefusedBeforePhpEndsTheProcess(): void
     {
@@ -249,6 +251,30 @@ final class SignalWatcherTest extends TestCase
 
             self::assertFalse($watcher->hasListeners(), 'nothing was registered');
         }
+    }
+
+    #[Group('fail-closed')]
+    #[Test]
+    public function withoutPcntlEverySignalIsRefused(): void
+    {
+        $script = <<<'PHP'
+            require $argv[1];
+            $watcher = new KaririCode\EventLoop\Core\Signal\SignalWatcher();
+            try {
+                $watcher->add(15, 'signal_1', static fn(): null => null);
+                echo 'accepted';
+            } catch (KaririCode\EventLoop\Exception\SignalsUnavailableException $refused) {
+                echo $refused->getCode(), $watcher->hasListeners() ? ' registered' : ' nothing registered';
+            }
+            PHP;
+        $command = [\PHP_BINARY, '-d', 'disable_functions=pcntl_signal', '-r', $script, '--', \dirname(__DIR__, 4) . '/vendor/autoload.php'];
+        $process = proc_open($command, [1 => ['pipe', 'w']], $pipes);
+        self::assertIsResource($process);
+        $output = stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
+        proc_close($process);
+
+        self::assertSame('2300 nothing registered', $output);
     }
 
     #[Test]
