@@ -54,3 +54,16 @@ and it used `@` to hide the warning.
 - PHP manual: `pcntl_signal()`, `pcntl_signal_dispatch()`, `stream_select()`.
 - signal(7).
 - https://www.php.net/manual/en/function.pcntl-signal-dispatch.php
+
+## Amendment — 6.1.0 (2026-12-28)
+
+An exception that leaves `run()` no longer takes other callbacks with it. The
+next `run()` calls the deferred callbacks that it kept from running, and a
+`repeat()` that threw runs again after its interval; 6.0.1 lost both, and still
+counted them as work. A signal that had arrived reaches the callbacks that had
+not seen it.
+
+The next `run()` therefore does more than in 6.0.1, and the README names that
+under *Compatibility*, as the correction of a wrong result. It does not wait
+for 7.0, because until then that `run()` could go on without an end. An
+application cancels the callbacks that must not run again.

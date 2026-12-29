@@ -100,3 +100,18 @@ no static properties or variables and keeps no process-wide loop
 The tests that inject a fault or an invalid value and expect a refusal form the
 `fail-closed` group: `kcode test --group=fail-closed` runs them alone, and
 `composer security` includes them.
+
+## Supply chain
+
+- Runtime dependencies: `kariricode/contract` (the exception families),
+  `kariricode/exception` (the bases of the exceptions) and
+  `kariricode/async-primitives` (the metrics collector of `LoopMetricsBridge`),
+  which brings `psr/clock`. The PHP extension pcntl is optional, for signals.
+- `composer.lock` and `devkit.lock` are committed. `composer security` audits the
+  runtime and the toolchain, scans the tree for secrets and runs the fail-closed
+  tests.
+- `composer sbom` writes a CycloneDX 1.5 document from both locks; CI keeps it as
+  a build artifact, and since 6.1.0 the GitHub release has it as an asset.
+- CI checks the SHA-256 of KaririCode DevKit before it runs, pins every action by
+  its full commit SHA and runs the dependency review on pull requests.
+- Each release is a signed tag (Specification 4.11.0 §32.2).
