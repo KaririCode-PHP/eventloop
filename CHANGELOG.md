@@ -6,6 +6,15 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Documentation
+
+- The README, under *Compatibility*, ADR-002, ADR-003, ADR-006 and ADR-010 name what
+  6.1.0 refuses, or does in another way than 6.0.1, as exceptions to the compatibility
+  promise: with streams, after `stop()`, for a callback that suspends directly, and
+  after an exception has left `run()`.
+- SECURITY.md describes the supply chain: why each runtime dependency is needed, how
+  the locks are audited, how the SBOM is written and how releases are signed.
+
 ## [6.1.0] — 2026-12-28
 
 ### Security

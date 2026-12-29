@@ -56,3 +56,18 @@ callback left it on the watcher.
 - ADR-001, ADR-011.
 - Revolt, `EventLoop::enable()`, `disable()`, `reference()`, `unreference()`.
 - https://github.com/revoltphp/event-loop
+
+## Amendment — 6.1.0 (2026-12-28)
+
+A stream that is closed while its callback is disabled now has the callback
+cancelled at the next tick, like a stream that is watched. In 6.0.1 the entry
+stayed until the application cancelled it. After that tick the id is unknown:
+`enable()` throws `UnknownCallbackException` (2050), where it threw code 2200,
+and so does `reference()`, which accepted the id.
+
+KaririCode Specification 4.11.0 §32.3 does not allow a minor version to narrow
+what it accepts. It is therefore an exception of this package, to correct a
+wrong result, and the README names it under *Compatibility*. It does not wait
+for 7.0, because until then a process kept the callbacks of connections that
+were gone. An application catches both exceptions where it enables a callback
+whose stream may be closed.

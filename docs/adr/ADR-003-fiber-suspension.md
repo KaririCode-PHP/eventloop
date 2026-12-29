@@ -52,3 +52,24 @@ if it had been resumed.
 - PHP manual, Fibers; Revolt `Suspension`.
 - ADR-007, ADR-008.
 - https://www.php.net/manual/en/language.fibers.php
+
+## Amendment — 6.1.0 (2026-12-28)
+
+In 6.0.1 the loop no longer counted as running once `stop()` was called, so a
+callback could start it again inside itself before `run()` had returned, with
+`run()` or with a suspension in {main}. Since 6.1.0 it counts as running until
+`run()` has returned: until then `run()` is refused with code 2004 (ADR-008),
+`suspend()` directly in a callback with 2002, `isRunning()` is true, and the
+current tick no longer waits.
+
+The same `suspend()` is refused when `run()` was called in a fiber. 6.0.1
+parked that fiber, and the loop with it, until code outside the loop resumed
+the suspension.
+
+KaririCode Specification 4.11.0 §32.3 does not allow a minor version to narrow
+what it accepts. Both are therefore exceptions of this package, to correct
+wrong results, and the README names them under *Compatibility*. They do not
+wait for 7.0, because until then a loop could run without an end or stand
+still, and nothing reported it. A callback that has to wait starts a fiber and
+suspends there. The application calls `run()` again when it has returned, and
+keeps a flag of its own if it asks whether the loop was stopped.

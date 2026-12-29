@@ -390,6 +390,16 @@ The ASVS 5.0 requirements, one by one, with the tests behind them:
 
 The 34 public types tagged `@api` are covered: within 6.x, a release does not remove or rename a type, a public method, a public property, a constant or an enum case, and does not change a signature in a way that breaks a caller (KaririCode Specification 4.11.0 §32.3). The 3 types tagged `@internal` are implementation: other packages do not use them, and they may change in any release. Message texts, performance and cache or serialized formats are not part of the promise.
 
+6.1.0 makes five exceptions. The first is for security, and the others correct wrong results:
+
+- `onReadable()`, `onWritable()` and `enable()` refuse a stream that the loop cannot watch (`InvalidStreamException`, 2200); [Streams](#streams) says which ones. 6.0.1 accepted it and never served it. Catch the exception and close that connection. A loop on an adapter of your own has the limits of that adapter ([ADR-010](docs/adr/ADR-010-native-adapter-only.md)).
+- After `stop()`, the loop counts as running until `run()` has returned. A callback that calls `run()` before that gets `RunWhileRunningException` (2004), and one that calls `suspend()` directly gets `MainSuspendedWhileRunningException` (2002); in 6.0.1 both started the loop again inside itself. `isRunning()` stays true as well, and the current tick no longer waits, which took up to 50 ms. Call `run()` again when it has returned. Keep a flag of your own to learn of a `stop()`, and a pause of your own if you call `run()` over and over ([ADR-003](docs/adr/ADR-003-fiber-suspension.md)).
+- `suspend()` directly in a callback is also refused (2002) when `run()` was called in a fiber. In 6.0.1 the loop then stood still until code outside it resumed the suspension. Start a fiber in the callback and wait there ([ADR-003](docs/adr/ADR-003-fiber-suspension.md)).
+- A stream callback whose stream closes while it is disabled is cancelled at the next tick. From then on `enable()` throws `UnknownCallbackException` (2050) instead of `InvalidStreamException` (2200), and so does `reference()`, which accepted the id. Catch both around `enable()` ([ADR-002](docs/adr/ADR-002-unified-callback-registry.md)).
+- After an exception has left `run()`, the next `run()` calls the deferred callbacks that it kept from running, and a `repeat()` that threw runs again. 6.0.1 lost them. Cancel the ones that must not run ([ADR-006](docs/adr/ADR-006-signals-eintr-error-handler.md)).
+
+They did not wait for 7.0, because until then one stream could stop the callbacks of all the others, and a loop could stand still or run without an end.
+
 ## Development
 
 The tools come from

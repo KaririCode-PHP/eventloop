@@ -45,3 +45,18 @@ none of it was tested.
 - PHP manual, `stream_select()`.
 - ADR-001.
 - https://www.php.net/manual/en/function.stream-select.php
+
+## Amendment — 6.1.0 (2026-12-28)
+
+6.0.1 accepted every open stream, and one that `stream_select()` cannot watch
+was never served. Since 6.1.0 the native adapter tries a stream when its
+callback is registered or enabled, and refuses such a one with code 2200
+(ADR-008). The loop goes on with the others.
+
+KaririCode Specification 4.11.0 §32.3 does not allow a minor version to narrow
+what it accepts, and makes no exception for security. It is therefore an
+exception of this package, and the README names it under *Compatibility*. It
+does not wait for 7.0, because until then one stream could stop the callbacks
+of all the others. The application closes the connection that was refused.
+Only the native adapter tries the stream: a loop on another adapter has the
+limits of that adapter.
