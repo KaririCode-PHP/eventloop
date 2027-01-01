@@ -13,6 +13,7 @@ use KaririCode\EventLoop\Exception\InvalidStreamException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RequiresFunction;
+use PHPUnit\Framework\Attributes\RequiresOperatingSystemFamily;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -256,7 +257,12 @@ final class NativeAdapterTest extends TestCase
         $adapter = new NativeAdapter(timers: new TimerScheduler(), streams: $streams, signals: new SignalWatcher());
         fwrite($b, 'order 1042');
 
-        self::assertSame(2200, self::codeOfTheRefusal(static fn() => $adapter->tick(1.0)), 'not taken for an interrupted wait');
+        try {
+            $adapter->tick(1.0);
+            self::fail('not taken for an interrupted wait');
+        } catch (InvalidStreamException $lost) {
+            self::assertSame(['readable_2'], $lost->callbackIds, 'the application need not try them one by one');
+        }
 
         $streams->remove('readable_2');
         $adapter->tick(1.0);
@@ -397,5 +403,77 @@ final class NativeAdapterTest extends TestCase
         $this->open[] = $pair[1];
 
         return [$pair[0], $pair[1]];
+    }
+
+    /** PHP left such a stream out without a word, and its callbacks never ran again. */
+    #[Group('fail-closed')]
+    #[Test]
+    public function aFilterAddedToAWatchedStreamIsReportedAndTheOthersAreServed(): void
+    {
+        [$a, $b] = $this->pair();
+        [$c, $d] = $this->pair();
+        $read = '';
+        $streams = $this->backend->streams;
+        $streams->addRead($a, 'readable_1', static fn(): null => null);
+        $streams->addRead($c, 'readable_2', static function (mixed $stream) use (&$read): void {
+            self::assertIsResource($stream);
+            $read = fread($stream, 16);
+        });
+        $streams->addWrite($a, 'writable_3', static fn(): null => null);
+        stream_filter_append($a, 'string.rot13');
+        fwrite($b, 'order 1042');
+        fwrite($d, 'order 1043');
+
+        self::assertSame(['readable_1', 'writable_3'], $this->lostInATick());
+        self::assertSame('order 1043', $read, 'before the exception leaves the tick');
+
+        $streams->remove('readable_2');
+        self::assertSame(['readable_1', 'writable_3'], $this->lostInATick(), 'alone, PHP answers with a ValueError');
+
+        $streams->remove('readable_1');
+        $streams->remove('writable_3');
+        self::assertNull($this->lostInATick());
+    }
+
+    /** usleep(0) gave the processor away at each tick: 14,000 ticks a second where 270,000 run without it. */
+    #[RequiresOperatingSystemFamily('Linux')]
+    #[Test]
+    public function aTickThatMustNotWaitKeepsTheProcessor(): void
+    {
+        $adapter = $this->backend->adapter;
+        $before = self::voluntarySwitches();
+
+        for ($tick = 0; $tick < 1_000; ++$tick) {
+            $adapter->enqueueTick(static function () use ($adapter): void {
+                $adapter->enqueueTick(static fn(): null => null);
+            });
+            $adapter->tick(1.0);
+        }
+
+        self::assertLessThan(500, self::voluntarySwitches() - $before, 'each usleep() is a voluntary context switch');
+    }
+
+    private static function voluntarySwitches(): int
+    {
+        $usage = getrusage()['ru_nvcsw'] ?? null;
+        self::assertIsInt($usage);
+
+        return $usage;
+    }
+
+    /** @return list<string>|null the callbacks that a tick reports as lost */
+    private function lostInATick(): ?array
+    {
+        error_clear_last();
+
+        try {
+            $this->backend->adapter->tick(0.0);
+        } catch (InvalidStreamException $lost) {
+            self::assertNull(error_get_last(), 'the report is the exception, not a warning');
+
+            return $lost->callbackIds;
+        }
+
+        return null;
     }
 }

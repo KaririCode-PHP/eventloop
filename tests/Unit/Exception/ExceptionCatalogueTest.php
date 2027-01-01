@@ -64,6 +64,7 @@ final class ExceptionCatalogueTest extends TestCase
         yield 'unknown callback' => [static fn() => UnknownCallbackException::notRegistered('delay_3'), EventLoopCode::UnknownCallback, NotFound::class, 'No callback is registered under that id.'];
         yield 'stream' => [static fn() => InvalidStreamException::notAnOpenStream(), EventLoopCode::InvalidStream, Configuration::class, 'The value is not an open stream resource.'];
         yield 'unwatchable stream' => [static fn() => InvalidStreamException::notSelectable(), EventLoopCode::InvalidStream, Configuration::class, 'stream_select() cannot watch the stream: it has no descriptor, or one numbered PHP_FD_SETSIZE or above.'];
+        yield 'stream lost' => [static fn() => InvalidStreamException::noLongerSelectable('readable_3'), EventLoopCode::InvalidStream, Configuration::class, 'stream_select() can no longer watch a stream: a filter was added to it, or its descriptor was closed.'];
         yield 'no pcntl' => [static fn() => SignalsUnavailableException::noPcntl(), EventLoopCode::SignalsUnavailable, Configuration::class, 'Signal watchers need ext-pcntl, which is not loaded.'];
         yield 'uncatchable' => [static fn() => SignalNotCatchableException::onThisPlatform(9), EventLoopCode::SignalNotCatchable, Configuration::class, 'The signal cannot be caught on this platform.'];
         yield 'cancelled' => [static fn() => OperationCancelledException::onRequest(''), EventLoopCode::Cancelled, Runtime::class, 'The operation was cancelled.'];
@@ -105,6 +106,8 @@ final class ExceptionCatalogueTest extends TestCase
         self::assertSame('[EL_2400] The operation was cancelled.', $cancelled->getMessage(), 'a reason cannot break the log line, nor reach it (E-047)');
         self::assertSame("closed\r\nInjected: 1", $cancelled->reason);
         self::assertSame('delay_3', UnknownCallbackException::notRegistered('delay_3')->callbackId);
+        self::assertSame(['readable_3', 'writable_4'], InvalidStreamException::noLongerSelectable('readable_3', 'writable_4')->callbackIds);
+        self::assertSame([], InvalidStreamException::notSelectable()->callbackIds);
         self::assertSame(1, CompositeTooSmallException::fewerThanTwo(1)->tokens);
         self::assertSame(9, SignalNotCatchableException::onThisPlatform(9)->signal);
         self::assertInstanceOf(CancelledException::class, $cancelled, 'a catch of the 5.x name keeps working');

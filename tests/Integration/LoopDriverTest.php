@@ -926,4 +926,38 @@ final class LoopDriverTest extends TestCase
 
         return [$pair[0], $pair[1]];
     }
+
+    /** The id of each callback to cancel is on the exception; before, an application had to try every stream. */
+    #[Group('fail-closed')]
+    #[Test]
+    public function runNamesTheCallbacksOfAStreamThatItCanNoLongerWatch(): void
+    {
+        [$a] = $this->pair();
+        [$c, $d] = $this->pair();
+        $loop = new LoopDriver();
+        $read = [];
+        $filtered = $loop->onReadable($a, static fn(): null => null);
+        $loop->onReadable($c, static function (mixed $stream) use (&$read, $loop): void {
+            self::assertIsResource($stream);
+            $read[] = fread($stream, 16);
+
+            if (\count($read) === 2) {
+                $loop->stop();
+            }
+        });
+        stream_filter_append($a, 'string.rot13');
+        fwrite($d, 'order 1042');
+
+        try {
+            $loop->run();
+            self::fail('the stream is reported');
+        } catch (InvalidStreamException $lost) {
+            self::assertSame([$filtered], $lost->callbackIds);
+            array_map($loop->cancel(...), $lost->callbackIds);
+        }
+
+        fwrite($d, 'order 1043');
+        $loop->run();
+        self::assertSame(['order 1042', 'order 1043'], $read);
+    }
 }

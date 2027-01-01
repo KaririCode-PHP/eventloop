@@ -167,20 +167,34 @@ The native adapter's `tick($maxWait)` runs, in this order:
 4. a wait of `0` when deferred callbacks are queued, otherwise of at most
    the time to the next timer and at most `$maxWait`; no wait when no timer,
    stream or signal is watched. With streams watched the wait is
-   `stream_select()`, otherwise `usleep()`, which a signal ends early;
+   `stream_select()`, otherwise `usleep()`, which a signal ends early. A wait
+   of `0` without a stream calls neither;
 5. the pending signals again.
+
+A wait of `0` does not give the processor away. Until 6.1.0 it called
+`usleep(0)`, which the kernel rounds up: a loop that only runs deferred
+callbacks made 14,000 ticks a second at 28 % of a core. Without the call it makes
+about 270,000 at 100 % (PHP 8.4.29, OPcache, Linux; median of three runs). Queued
+work is work to do, and a loop with a stream watched never slept there. A callback
+that always defers itself therefore keeps a core busy; `repeat()` and `delay()` are
+the way to poll.
 
 `stream_select()` runs under a scoped error handler instead of `@`; an
 interrupted select ends the wait and is not retried (ADR-006). A select that
-fails without a signal MUST NOT be taken for an interrupted one: the tick, and
-so `run()`, throws `InvalidStreamException` 2200, and the caller cancels the
-callbacks of that stream before the next `run()`.
+fails without a signal, or that leaves a watched stream out, MUST NOT be taken for
+an interrupted one: PHP does either when a filter was added to the stream or its
+descriptor was closed. The tick serves the streams that are ready, and then it, and
+so `run()`, throws `InvalidStreamException` 2200. Its `$callbackIds` MUST name every
+callback of the streams that can no longer be watched, and the caller cancels them
+before the next `run()`.
 
 An exception of a callback leaves the tick (§14) and MUST NOT lose another
 callback: the deferred callbacks it kept from running stay queued ahead of
 newer ones, the timers stay due, the signal callbacks receive their signal in
 the next tick, and a ready stream is reported again. A periodic timer that
-threw fires again after its interval.
+threw fires again after its interval. A stream callback that threw comes last in
+its direction from then on, and the next dispatch begins with the other direction,
+so one that always throws MUST NOT keep another from running.
 
 ## 10. Fibers
 

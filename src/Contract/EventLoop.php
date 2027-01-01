@@ -80,7 +80,7 @@ interface EventLoop
      * referenced is left or stop() is called.
      *
      * @throws RunWhileRunningException when run() has not returned yet (2004)
-     * @throws InvalidStreamException   when the loop can no longer wait for a stream it watches (2200); cancel the callbacks of that stream before the next run()
+     * @throws InvalidStreamException   when the loop can no longer wait for a stream it watches (2200); cancel its $callbackIds before the next run()
      * @throws \Throwable               what a callback throws, when there is no error handler
      */
     public function run(): void;

@@ -204,4 +204,90 @@ final class StreamWatcherTest extends TestCase
 
         return [$a, $b];
     }
+
+    /** Without an error handler the exception ends the tick, and the next one began with the same callback. */
+    #[Group('fail-closed')]
+    #[Test]
+    public function callbacksThatAlwaysThrowDoNotKeepTheOthersWaiting(): void
+    {
+        [$a, $b] = $this->pair();
+        $watcher = new StreamWatcher();
+        $ran = [];
+        $add = static function (string $key, bool $throws) use (&$ran): \Closure {
+            return static function () use (&$ran, $key, $throws): void {
+                $ran[] = $key;
+
+                if ($throws) {
+                    throw new \RuntimeException($key);
+                }
+            };
+        };
+        $watcher->addRead($a, 'readable_1', $add('readable_1', true));
+        $watcher->addRead($b, 'readable_2', $add('readable_2', false));
+        $watcher->addWrite($a, 'writable_3', $add('writable_3', true));
+        $watcher->addWrite($b, 'writable_4', $add('writable_4', false));
+        $dispatches = [];
+
+        for ($dispatch = 0; $dispatch < 5; ++$dispatch) {
+            $ran = [];
+
+            try {
+                $watcher->dispatch([$a, $b], [$a, $b]);
+            } catch (\RuntimeException $thrown) {
+                self::assertSame(end($ran), $thrown->getMessage());
+            }
+
+            $dispatches[] = $ran;
+        }
+
+        self::assertSame([
+            ['readable_1'],
+            ['writable_3'],
+            ['readable_2', 'readable_1'],
+            ['writable_4', 'writable_3'],
+            ['readable_2', 'readable_1'],
+        ], $dispatches);
+        self::assertCount(4, $watcher, 'none is lost');
+    }
+
+    #[Test]
+    public function aCallbackThatRemovesItselfAndThrowsStaysRemoved(): void
+    {
+        [$a] = $this->pair();
+        $watcher = new StreamWatcher();
+        $failing = static function (string $key) use ($watcher): \Closure {
+            return static function () use ($watcher, $key): never {
+                $watcher->remove($key);
+
+                throw new \RuntimeException('done');
+            };
+        };
+        $watcher->addRead($a, 'readable_1', $failing('readable_1'));
+        $watcher->addWrite($a, 'writable_2', $failing('writable_2'));
+
+        foreach ([1, 0] as $left) {
+            try {
+                $watcher->dispatch([$a], [$a]);
+                self::fail('the exception leaves dispatch()');
+            } catch (\RuntimeException) {
+                self::assertCount($left, $watcher);
+            }
+        }
+    }
+
+    #[Test]
+    public function withoutALimitOfAnAdapterNoOpenStreamIsLost(): void
+    {
+        [$a, $b] = $this->pair();
+        $watcher = new StreamWatcher();
+        $watcher->addRead($a, 'readable_1', static fn(): null => null);
+        self::assertSame([], $watcher->unwatchableKeys());
+
+        $watcher->addWrite($b, 'writable_2', static fn(): null => null);
+        $watcher->acceptOnly(static fn(mixed $stream): bool => $stream === $a);
+        self::assertSame(['writable_2'], $watcher->unwatchableKeys());
+
+        fclose($b);
+        self::assertSame([], $watcher->unwatchableKeys(), 'a closed stream is cancelled, not lost');
+    }
 }
