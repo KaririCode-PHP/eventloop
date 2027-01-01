@@ -60,3 +60,14 @@ does not wait for 7.0, because until then one stream could stop the callbacks
 of all the others. The application closes the connection that was refused.
 Only the native adapter tries the stream: a loop on another adapter has the
 limits of that adapter.
+
+## Amendment — 6.2.0 (2027-01-01): a stream that can no longer be watched
+
+The check of 6.1.0 runs when a stream is registered. A filter added later makes PHP leave the
+stream out of `stream_select()` with a warning, or answer with a `ValueError` when it is the
+only one. The adapter now looks at the streams after every warning that is not an interrupted
+call, serves the ones that are ready, and throws `InvalidStreamException` (2200) with the ids
+of the callbacks to cancel in `$callbackIds`.
+
+A tick with work queued and no stream watched no longer calls `usleep(0)`; SPEC-001 §9 has the
+measurement and the reason.

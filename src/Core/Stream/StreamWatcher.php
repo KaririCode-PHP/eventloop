@@ -57,6 +57,9 @@ final class StreamWatcher implements \Countable
     /** @var array<string, array{mixed, \Closure(mixed): mixed}> Write watchers by key */
     private array $writers = [];
 
+    /** Whether the next dispatch() starts with the write callbacks, because a read callback threw in the last one */
+    private bool $writersFirst = false;
+
     /** @var (\Closure(resource): bool)|null Whether the adapter can wait for a stream; without one, every open stream is accepted */
     private ?\Closure $watchable = null;
 
@@ -97,25 +100,26 @@ final class StreamWatcher implements \Countable
     }
 
     /**
-     * Run the callbacks of the streams reported ready, read callbacks first.
+     * Run the callbacks of the streams reported ready, read callbacks first,
+     * in the order they were added. An exception of a callback leaves
+     * dispatch(); that callback then comes last and the other direction
+     * first, so one that always throws does not keep the others waiting.
      *
      * @param array<array-key, resource> $readReady
      * @param array<array-key, resource> $writeReady
      */
     public function dispatch(array $readReady, array $writeReady): void
     {
-        foreach (self::ready($this->readers, $readReady) as $key) {
-            // A callback that ran before may have removed this watcher or closed its stream
-            if (isset($this->readers[$key]) && \is_resource($this->readers[$key][0])) {
-                ($this->readers[$key][1])($this->readers[$key][0]);
-            }
+        if ($this->writersFirst) {
+            $this->writersFirst = false;
+            $this->dispatchWriters($writeReady);
+            $this->dispatchReaders($readReady);
+
+            return;
         }
 
-        foreach (self::ready($this->writers, $writeReady) as $key) {
-            if (isset($this->writers[$key]) && \is_resource($this->writers[$key][0])) {
-                ($this->writers[$key][1])($this->writers[$key][0]);
-            }
-        }
+        $this->dispatchReaders($readReady);
+        $this->dispatchWriters($writeReady);
     }
 
     /**
@@ -136,6 +140,28 @@ final class StreamWatcher implements \Countable
         }
 
         return $closed;
+    }
+
+    /**
+     * Keys whose stream is open and can no longer be waited for.
+     *
+     * @return list<string>
+     *
+     * @internal Called by NativeAdapter after a wait that failed.
+     */
+    public function unwatchableKeys(): array
+    {
+        $lost = [];
+
+        foreach ([$this->readers, $this->writers] as $watchers) {
+            foreach ($watchers as $key => $watcher) {
+                if (\is_resource($watcher[0]) && !$this->isWatchable($watcher[0])) {
+                    $lost[] = $key;
+                }
+            }
+        }
+
+        return $lost;
     }
 
     public function hasStreams(): bool
@@ -160,15 +186,78 @@ final class StreamWatcher implements \Countable
             throw InvalidStreamException::notAnOpenStream();
         }
 
-        if ($this->watchable !== null && !($this->watchable)($stream)) {
+        if (!$this->isWatchable($stream)) {
             throw InvalidStreamException::notSelectable();
         }
 
         return $stream;
     }
 
+    /** @param resource $stream */
+    private function isWatchable($stream): bool
+    {
+        return $this->watchable === null || ($this->watchable)($stream);
+    }
+
+    /** @param array<array-key, resource> $ready */
+    private function dispatchReaders(array $ready): void
+    {
+        foreach (self::ready($this->readers, $ready) as $key) {
+            $watcher = $this->readers[$key] ?? null;
+
+            // A callback that ran before may have removed this watcher or closed its stream
+            if ($watcher === null || !\is_resource($watcher[0])) {
+                continue;
+            }
+
+            try {
+                ($watcher[1])($watcher[0]);
+            } catch (\Throwable $error) {
+                $this->readers = self::withLast($this->readers, $key);
+                $this->writersFirst = true;
+
+                throw $error;
+            }
+        }
+    }
+
+    /** @param array<array-key, resource> $ready */
+    private function dispatchWriters(array $ready): void
+    {
+        foreach (self::ready($this->writers, $ready) as $key) {
+            $watcher = $this->writers[$key] ?? null;
+
+            if ($watcher === null || !\is_resource($watcher[0])) {
+                continue;
+            }
+
+            try {
+                ($watcher[1])($watcher[0]);
+            } catch (\Throwable $error) {
+                $this->writers = self::withLast($this->writers, $key);
+
+                throw $error;
+            }
+        }
+    }
+
     /**
-     * Keys of the watchers whose stream is among the ready ones, in registration order.
+     * The watchers with the one under $key at the end, unless its callback removed it.
+     *
+     * @param array<string, array{mixed, \Closure(mixed): mixed}> $watchers
+     *
+     * @return array<string, array{mixed, \Closure(mixed): mixed}>
+     */
+    private static function withLast(array $watchers, string $key): array
+    {
+        $watcher = $watchers[$key] ?? null;
+        unset($watchers[$key]);
+
+        return $watcher === null ? $watchers : [...$watchers, $key => $watcher];
+    }
+
+    /**
+     * Keys of the watchers whose stream is among the ready ones, in the order of the watchers.
      *
      * @param array<string, array{mixed, \Closure(mixed): mixed}> $watchers
      * @param array<array-key, resource>                             $ready

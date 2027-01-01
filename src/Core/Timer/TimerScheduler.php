@@ -16,7 +16,8 @@ use KaririCode\EventLoop\Exception\InvalidDelayException;
  *
  * Preconditions: delays and intervals are finite and 0 or more
  * (LoopMisuseException 2100 otherwise). cancel() lets go of the callback
- * at once; the id and the due time stay in the heap until that time comes.
+ * at once; the id and the due time leave the heap when the cancelled timers
+ * in it outnumber the live ones, or when that time comes.
  *
  * Thread-safety: mutable state of one loop, used from its thread.
  *
@@ -48,6 +49,9 @@ use KaririCode\EventLoop\Exception\InvalidDelayException;
  */
 final class TimerScheduler implements \Countable
 {
+    /** Cancelled timers that the heap may always hold: to rebuild it for a few costs more than they take */
+    private const int CANCELLED_KEPT = 64;
+
     /** @var \SplPriorityQueue<array{float, int}, string> The id of each timer, at most once */
     private \SplPriorityQueue $queue;
 
@@ -57,6 +61,9 @@ final class TimerScheduler implements \Countable
     private int $idCounter = 0;
 
     private int $sequence = 0;
+
+    /** Whether tick() runs: the periodic timers that fired in it are off the heap until it ends */
+    private bool $ticking = false;
 
     public function __construct()
     {
@@ -83,6 +90,7 @@ final class TimerScheduler implements \Countable
     public function cancel(string $timerId): void
     {
         unset($this->timers[$timerId]);
+        $this->dropCancelled();
     }
 
     /**
@@ -96,6 +104,8 @@ final class TimerScheduler implements \Countable
     {
         $fired = 0;
         $again = [];
+        $inside = $this->ticking;
+        $this->ticking = true;
 
         try {
             while (($entry = $this->nextLive()) !== null && $entry->nextFireTime <= $now) {
@@ -114,6 +124,8 @@ final class TimerScheduler implements \Countable
             }
         } finally {
             $this->requeue($again); // also when a callback threw
+            $this->ticking = $inside;
+            $this->dropCancelled();
         }
 
         return $fired;
@@ -190,6 +202,20 @@ final class TimerScheduler implements \Countable
         }
 
         return null;
+    }
+
+    /** Rebuild the heap when the cancelled timers in it outnumber the live ones, which costs each cancel() little. */
+    private function dropCancelled(): void
+    {
+        if ($this->ticking || \count($this->queue) <= 2 * \count($this->timers) + self::CANCELLED_KEPT) {
+            return;
+        }
+
+        $this->queue = new \SplPriorityQueue();
+
+        foreach ($this->timers as $entry) {
+            $this->enqueue($entry);
+        }
     }
 
     private function enqueue(TimerEntry $entry): void

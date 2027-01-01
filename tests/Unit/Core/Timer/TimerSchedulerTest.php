@@ -307,4 +307,59 @@ final class TimerSchedulerTest extends TestCase
 
         self::assertTrue($timers->isEmpty());
     }
+
+    /** About 300 bytes of each stayed for the hour: 30 MB. */
+    #[Group('fail-closed')]
+    #[Test]
+    public function cancelledTimersDoNotStayUntilTheirTimeComes(): void
+    {
+        $timers = new TimerScheduler();
+        $callback = static fn(): null => null;
+        $order = [];
+        $timers->addTimer(3_600.0, static function () use (&$order): void {
+            $order[] = 'second';
+        });
+        $timers->addTimer(3_599.0, static function () use (&$order): void {
+            $order[] = 'first';
+        });
+        $before = memory_get_usage();
+
+        for ($timer = 0; $timer < 100_000; ++$timer) {
+            $timers->cancel($timers->addTimer(3_600.0, $callback));
+        }
+
+        self::assertLessThan(200_000, memory_get_usage() - $before);
+        self::assertCount(2, $timers);
+        self::assertSame(2, $timers->tick(TimerScheduler::now() + 3_601.0));
+        self::assertSame(['first', 'second'], $order, 'the live ones keep their order');
+    }
+
+    /** The periodic timers that fired are off the heap until the tick ends: a rebuild in between would put them on it twice. */
+    #[Test]
+    public function aCallbackThatCancelsManyTimersLeavesThePeriodicOnesOnce(): void
+    {
+        $timers = new TimerScheduler();
+        $fired = [];
+        $many = [];
+        $timers->addPeriodicTimer(1.0, static function () use (&$fired): void {
+            $fired[] = 'periodic';
+        });
+        $timers->addTimer(1.0, static function () use (&$fired, &$many, $timers): void {
+            array_map($timers->cancel(...), $many);
+            $fired[] = 'cancels';
+        });
+
+        for ($timer = 0; $timer < 1_000; ++$timer) {
+            $many[] = $timers->addTimer(3_600.0, static fn(): null => null);
+        }
+
+        $before = memory_get_usage();
+        $now = TimerScheduler::now();
+        self::assertSame(2, $timers->tick($now + 1.5));
+        self::assertLessThan($before - 100_000, memory_get_usage(), 'the heap is rebuilt when the tick ends');
+        self::assertSame(1, $timers->tick($now + 2.6));
+        self::assertSame(0, $timers->tick($now + 2.7));
+        self::assertSame(['periodic', 'cancels', 'periodic'], $fired);
+        self::assertCount(1, $timers);
+    }
 }

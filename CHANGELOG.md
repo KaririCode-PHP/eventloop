@@ -6,6 +6,26 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `InvalidStreamException::$callbackIds` names the callbacks of the streams that `run()` can no longer watch. Cancel
+  them and call `run()` again; before, an application had to try its streams one by one.
+
+### Changed
+
+- A tick with deferred work queued and no stream watched no longer gives the processor away with `usleep(0)`. A loop
+  that only runs deferred callbacks makes about 270,000 ticks a second, where it made 14,000. A callback that always
+  defers itself now keeps a core busy: poll with `repeat()` or `delay()`.
+- A stream callback that threw comes last from then on, and the next dispatch begins with the other direction. One
+  that always threw kept the streams registered after it from being served when no error handler was set.
+
+### Fixed
+
+- A stream that gets a filter while it is watched ends `run()` with `InvalidStreamException` (2200). Its callbacks
+  never ran again, without a word, or `run()` ended with PHP's `ValueError` when it was the only one.
+- Cancelled timers leave the heap when they outnumber the live ones. About 300 bytes of each stayed until its time
+  would have come: a process that set and cancelled 100,000 timeouts of an hour kept 30 MB.
+
 ### Documentation
 
 - The README, under *Compatibility*, ADR-002, ADR-003, ADR-006 and ADR-010 name what

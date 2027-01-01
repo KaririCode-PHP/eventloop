@@ -205,8 +205,27 @@ Several callbacks may watch one stream.
 numbered `FD_SETSIZE` or above, which is 1024 on most builds
 ([ADR-010](docs/adr/ADR-010-native-adapter-only.md)). The loop refuses such a stream
 with `InvalidStreamException` (2200) when you register it, and goes on with the
-others. Do not add a filter to a stream that is already watched: its callbacks would
-not run any more.
+others.
+
+A filter added to a stream that is already watched has the same effect, and ends
+`run()` with that exception once the other streams are served. Its `$callbackIds`
+names the callbacks to cancel:
+
+```php
+// illustrative — $loop and its callbacks are yours
+use KaririCode\EventLoop\Exception\InvalidStreamException;
+
+do {
+    try {
+        $loop->run();
+        $lost = [];
+    } catch (InvalidStreamException $failure) {
+        $lost = $failure->callbackIds;
+        array_map($loop->cancel(...), $lost);
+    }
+} while ($lost !== []);
+```
+
 A server that takes connections from outside closes the one that was refused:
 
 ```php
@@ -330,7 +349,8 @@ because its stream was closed stays in `eventloop.stream.active` until you
 - One process serves at most about a thousand connections: the native adapter is built on `stream_select()`, which cannot watch a descriptor numbered `FD_SETSIZE` or above (1024 on most builds). The loop refuses the stream beyond it (2200), and you close that connection ([Streams](#streams), [ADR-010](docs/adr/ADR-010-native-adapter-only.md)).
 - Signals need ext-pcntl; a daemon that only waits for signals sleeps between ticks ([ADR-006](docs/adr/ADR-006-signals-eintr-error-handler.md)).
 - Cancellation is cooperative: callers must `dispose()` composites built on long-lived tokens ([ADR-004](docs/adr/ADR-004-cooperative-cancellation.md)).
-- A cancelled timer lets go of its callback at once, but about 300 bytes stay until its time would have come. A process that sets and cancels many long timeouts keeps them for each one.
+- A cancelled timer lets go of its callback at once. About 300 bytes stay until its time would have come or the cancelled timers outnumber the live ones, so a loop holds at most twice what its live timers take, and 64 more.
+- A tick with deferred work queued does not wait and does not give the processor away: a callback that always defers itself keeps one core busy, at about 270,000 ticks a second. Poll with `repeat()` or `delay()` instead ([SPEC-001 §9](docs/spec/SPEC-001-eventloop-contract.md)).
 - The value that `FiberLocal` has outside fibers stays until `clear()`: a worker that handles one request after the other there must call it between them, or the next request reads the value of the last one.
 - ReactPHP code needs an adapter of its own; Revolt code keeps its method names but not its callback signatures ([ADR-011](docs/adr/ADR-011-one-name-per-operation.md)).
 
@@ -353,7 +373,7 @@ of the block: a timeout is caught as a cancellation.
 | 2004 | `RunWhileRunningException` (Configuration) | `notReentrant` | `run()` before the running one has returned, also after `stop()` |
 | 2050 | `UnknownCallbackException` (NotFound) | `notRegistered` | `enable()` or `reference()` with an unknown id; the id is `$callbackId` |
 | 2100 | `InvalidDelayException` (Configuration) | `notFiniteOrNegative` | a negative, infinite or NAN time |
-| 2200 | `InvalidStreamException` (Configuration) | `notAnOpenStream`, `notSelectable` | not an open stream, or one that `stream_select()` cannot watch |
+| 2200 | `InvalidStreamException` (Configuration) | `notAnOpenStream`, `notSelectable`, `noLongerSelectable` | not an open stream, or one that `stream_select()` cannot watch; from `run()`, one that it can no longer watch |
 | 2300 | `SignalsUnavailableException` (Configuration) | `noPcntl` | a signal watcher without ext-pcntl |
 | 2301 | `SignalNotCatchableException` (Configuration) | `onThisPlatform` | SIGKILL, SIGSTOP or an out-of-range signal; the signal is `$signal` |
 | 2400 | `OperationCancelledException` (Runtime) | `onRequest` | a cancellation source was cancelled; the reason is `$reason` |
